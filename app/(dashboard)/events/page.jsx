@@ -1,0 +1,210 @@
+"use client";
+
+import { keepPreviousData } from "@tanstack/react-query";
+import Link from "next/link";
+import { useState } from "react";
+import { PageHeader } from "@/components/layout/page-header";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button, IconButton } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { DataTable } from "@/components/ui/data-table";
+import { CapacityMeter } from "@/components/ui/capacity-meter";
+import { Icon } from "@/components/ui/icons";
+import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
+import { Select } from "@/components/ui/select";
+import { EmptyState, ErrorState } from "@/components/ui/state";
+import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { listManagedEvents } from "@/lib/api/events";
+import { usePermissions } from "@/lib/auth-context";
+import { formatDate, formatEnum } from "@/lib/format";
+import { queryKeys } from "@/lib/query-keys";
+
+const PAGE_SIZE = 20;
+const STATUSES = [
+  { value: "", label: "All" },
+  { value: "DRAFT", label: "Draft" },
+  { value: "SUBMITTED", label: "Submitted" },
+  { value: "APPROVED", label: "Approved" },
+  { value: "PUBLISHED", label: "Published" },
+  { value: "CANCELLED", label: "Cancelled" },
+  { value: "COMPLETED", label: "Completed" },
+  { value: "ARCHIVED", label: "Archived" },
+];
+
+export default function EventsPage() {
+  const { can } = usePermissions();
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search);
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("-createdAt");
+
+  const filters = { page, limit: PAGE_SIZE, q: debouncedSearch, status, sort };
+  const { data, isPending, error, refetch } = useAuthedQuery({
+    queryKey: queryKeys.events("manage", filters),
+    queryFn: () => listManagedEvents(filters),
+    placeholderData: keepPreviousData,
+  });
+
+  const columns = [
+    {
+      key: "title",
+      label: "Event",
+      render: (row) => (
+        <div style={{ minWidth: 220 }}>
+          <Link className="t-sm strong" href={`/events/${row.id}`}>
+            {row.title}
+          </Link>
+          <div className="sub">
+            {row.category?.name ?? "Event"}
+            {row.requiresApproval ? " · approval required" : ""}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "department",
+      label: "Dept",
+      render: (row) => <span className="tag">{row.department?.code ?? "—"}</span>,
+    },
+    {
+      key: "status",
+      label: "Status",
+      render: (row) => (
+        <div className="col g4">
+          <StatusBadge status={row.status} />
+          {row.derivedState?.registrationOpen ? (
+            <span className="t-cap" style={{ color: "var(--brand-strong)" }}>
+              registration open
+            </span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: "startAt",
+      label: "Starts",
+      className: "nowrap",
+      render: (row) => (
+        <span className="t-cap">{formatDate(row.startAt)}</span>
+      ),
+    },
+    {
+      key: "capacity",
+      label: "Filled",
+      className: "num",
+      render: (row) => (
+        <CapacityMeter registered={row.registeredCount} capacity={row.capacity} />
+      ),
+    },
+    {
+      key: "actions",
+      label: "",
+      className: "act",
+      render: (row) => (
+        <div className="rowact">
+          <Link className="btn secondary s" href={`/events/${row.id}`}>
+            Open
+          </Link>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title="Events"
+        description="Every event you can manage, scoped by department and assignment."
+        actions={
+          can("event:create") ? (
+            <Link className="btn primary" href="/events/new">
+              <Icon name="plus" size={15} />
+              Create event
+            </Link>
+          ) : null
+        }
+      />
+
+      <Card className="flush">
+        <div style={{ padding: "14px 16px 12px" }}>
+          <Toolbar>
+            <div className="row g10 wrap">
+              <SearchInput
+                value={search}
+                onChange={(value) => {
+                  setSearch(value);
+                  setPage(1);
+                }}
+                placeholder="Search events"
+              />
+              <Segmented
+                value={status}
+                onChange={(value) => {
+                  setStatus(value);
+                  setPage(1);
+                }}
+                options={STATUSES}
+              />
+            </div>
+            <div className="row g8">
+              <Select
+                aria-label="Sort events"
+                style={{ width: 170 }}
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="-createdAt">Newest first</option>
+                <option value="startAt">Starting soonest</option>
+                <option value="-startAt">Starting latest</option>
+                <option value="title">Title A–Z</option>
+              </Select>
+              <IconButton label="Refresh" onClick={() => refetch()}>
+                <Icon name="refresh" size={15} />
+              </IconButton>
+            </div>
+          </Toolbar>
+        </div>
+
+        {error ? (
+          <ErrorState
+            error={error}
+            title="Events are not available"
+            onRetry={() => refetch()}
+          />
+        ) : (
+          <DataTable
+            columns={columns}
+            rows={data?.items}
+            loading={isPending}
+            meta={data?.meta}
+            onPageChange={setPage}
+            empty={
+              <EmptyState
+                icon="events"
+                title="No events found"
+                description={
+                  debouncedSearch || status
+                    ? `No event matches the current filters${status ? ` (${formatEnum(status)})` : ""}.`
+                    : "Create the first event for your department."
+                }
+                action={
+                  can("event:create") ? (
+                    <Link className="btn primary s" href="/events/new">
+                      <Icon name="plus" size={13} />
+                      Create event
+                    </Link>
+                  ) : null
+                }
+              />
+            }
+          />
+        )}
+      </Card>
+    </>
+  );
+}

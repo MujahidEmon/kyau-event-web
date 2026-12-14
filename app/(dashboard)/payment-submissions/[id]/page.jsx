@@ -1,0 +1,370 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useState } from "react";
+import { PageHeader } from "@/components/layout/page-header";
+import { StatusBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
+import { Field, Textarea } from "@/components/ui/field";
+import { Icon } from "@/components/ui/icons";
+import { SkeletonText } from "@/components/ui/skeleton";
+import { EmptyState, ErrorState } from "@/components/ui/state";
+import { useToast } from "@/components/ui/toast";
+import { useAuthedQuery } from "@/hooks/use-authed-query";
+import {
+  addSubmissionNote,
+  getProof,
+  getSubmission,
+  listReviews,
+  markUnderReview,
+  rejectSubmission,
+  requestResubmission,
+  verifySubmission,
+} from "@/lib/api/payments";
+import { usePermissions } from "@/lib/auth-context";
+import { describeError } from "@/lib/errors";
+import { formatDate, formatDateTime, formatEnum, formatMoney } from "@/lib/format";
+import { queryKeys } from "@/lib/query-keys";
+
+const ACTION_COPY = {
+  verify: { label: "Verify payment", tone: "primary", field: "note", required: false },
+  reject: { label: "Reject payment", tone: "danger", field: "reason", required: true },
+  resubmission: {
+    label: "Request resubmission",
+    tone: "primary",
+    field: "reason",
+    required: true,
+  },
+  note: { label: "Add internal note", tone: "secondary", field: "note", required: true },
+};
+
+export default function PaymentSubmissionPage() {
+  const params = useParams();
+  const id = params?.id;
+  const { can } = usePermissions();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+
+  const [action, setAction] = useState(null);
+  const [text, setText] = useState("");
+
+  const submissionQuery = useAuthedQuery({
+    queryKey: queryKeys.submission(id),
+    queryFn: () => getSubmission(id),
+    enabled: Boolean(id),
+  });
+  const submission = submissionQuery.data;
+
+  const proofQuery = useAuthedQuery({
+    queryKey: queryKeys.submissionProof(id),
+    queryFn: () => getProof(id),
+    enabled: Boolean(submission?.proof),
+    retry: false,
+  });
+
+  const reviewsQuery = useAuthedQuery({
+    queryKey: queryKeys.submissionReviews(id),
+    queryFn: () => listReviews(id),
+    enabled: Boolean(submission),
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.submission(id) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.submissionReviews(id) });
+    if (submission?.registrationId) {
+      queryClient.invalidateQueries({ queryKey: ["registration", submission.registrationId] });
+    }
+    queryClient.invalidateQueries({ queryKey: ["payments"] });
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  };
+
+  const underReview = useMutation({
+    mutationFn: () => markUnderReview(id),
+    onSuccess: () => {
+      toast.ok("Marked under review");
+      invalidate();
+    },
+    onError: (mutationError) => toast.error("Could not update", describeError(mutationError)),
+  });
+
+  const submitAction = useMutation({
+    mutationFn: () => {
+      const trimmed = text.trim();
+      switch (action) {
+        case "verify":
+          return verifySubmission(id, trimmed || undefined);
+        case "reject":
+          return rejectSubmission(id, trimmed);
+        case "resubmission":
+          return requestResubmission(id, trimmed);
+        case "note":
+          return addSubmissionNote(id, trimmed);
+        default:
+          throw new Error("Unknown action");
+      }
+    },
+    onSuccess: () => {
+      toast.ok(ACTION_COPY[action]?.label ?? "Done");
+      setAction(null);
+      setText("");
+      invalidate();
+    },
+    onError: (mutationError) => toast.error("Could not update", describeError(mutationError)),
+  });
+
+  if (submissionQuery.isPending) {
+    return (
+      <div className="card">
+        <SkeletonText lines={6} />
+      </div>
+    );
+  }
+
+  if (submissionQuery.error) {
+    return (
+      <div className="card">
+        <ErrorState error={submissionQuery.error} onRetry={() => submissionQuery.refetch()} />
+      </div>
+    );
+  }
+
+  const proof = proofQuery.data;
+  const copy = action ? ACTION_COPY[action] : null;
+
+  return (
+    <>
+      <PageHeader
+        title={`Payment · ${formatMoney(submission.amount)}`}
+        description={`${formatEnum(submission.method)} · submitted ${formatDateTime(submission.submittedAt)}`}
+        meta={<StatusBadge status={submission.status} />}
+        actions={
+          <>
+            <Link className="btn secondary" href="/payments">
+              <Icon name="back" size={15} />
+              Payment queues
+            </Link>
+            {can("payment:verify") && submission.status === "SUBMITTED" ? (
+              <Button
+                variant="secondary"
+                loading={underReview.isPending}
+                onClick={() => underReview.mutate()}
+              >
+                Mark under review
+              </Button>
+            ) : null}
+            {can("payment:verify") && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
+              <Button onClick={() => setAction("verify")}>
+                <Icon name="approve" size={15} />
+                Verify
+              </Button>
+            ) : null}
+            {can("payment:reject") && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
+              <Button variant="danger" onClick={() => setAction("reject")}>
+                Reject
+              </Button>
+            ) : null}
+            {can("payment:request_resubmission") &&
+            ["SUBMITTED", "UNDER_REVIEW", "REJECTED"].includes(submission.status) ? (
+              <Button variant="secondary" onClick={() => setAction("resubmission")}>
+                Request resubmission
+              </Button>
+            ) : null}
+            {can("payment:add_note") ? (
+              <Button variant="ghost" onClick={() => setAction("note")}>
+                Add note
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+
+      <div className="split">
+        <div className="col g16">
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">Submitted details</div>
+                <div className="sub">Manual transfer details supplied by the participant.</div>
+              </div>
+            </div>
+            <div className="grid g-2">
+              <div>
+                <div className="kv">
+                  <span className="k">Reference</span>
+                  <span className="v mono">
+                    {submission.referenceRaw ?? submission.referenceNormalized ?? "—"}
+                  </span>
+                </div>
+                <div className="kv">
+                  <span className="k">Sender account</span>
+                  <span className="v mono">{submission.senderAccount ?? "—"}</span>
+                </div>
+                <div className="kv">
+                  <span className="k">Receiver account</span>
+                  <span className="v mono">{submission.receiverAccount ?? "—"}</span>
+                </div>
+              </div>
+              <div>
+                <div className="kv">
+                  <span className="k">Paid at</span>
+                  <span className="v">{formatDateTime(submission.paidAt)}</span>
+                </div>
+                <div className="kv">
+                  <span className="k">Method</span>
+                  <span className="v">{formatEnum(submission.method)}</span>
+                </div>
+                <div className="kv">
+                  <span className="k">Amount</span>
+                  <span className="v">{formatMoney(submission.amount)}</span>
+                </div>
+              </div>
+            </div>
+            {submission.note ? (
+              <div className="panel mt12">
+                <div className="t-cap muted">Participant note</div>
+                <div className="t-sm">{submission.note}</div>
+              </div>
+            ) : null}
+          </Card>
+
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">Proof</div>
+                <div className="sub">Private file. Access is audited.</div>
+              </div>
+            </div>
+            {!submission.proof ? (
+              <p className="t-cap muted">No proof file was attached.</p>
+            ) : proofQuery.isPending ? (
+              <SkeletonText lines={2} />
+            ) : proofQuery.error ? (
+              <ErrorState error={proofQuery.error} onRetry={() => proofQuery.refetch()} />
+            ) : (
+              <div className="col g8">
+                <div className="kv">
+                  <span className="k">Format</span>
+                  <span className="v">{proof?.format ?? "—"}</span>
+                </div>
+                <div className="kv">
+                  <span className="k">Size</span>
+                  <span className="v">{proof?.bytes ? `${Math.round(proof.bytes / 1024)} KB` : "—"}</span>
+                </div>
+                {proof?.url ? (
+                  <a className="btn secondary s" href={proof.url} target="_blank" rel="noreferrer">
+                    <Icon name="external" size={13} />
+                    Open proof
+                  </a>
+                ) : (
+                  <div className="banner info">
+                    <Icon name="info" size={15} />
+                    <span>
+                      Preview unavailable in this environment: managed storage is not configured,
+                      so the API returns metadata with <span className="mono">url: null</span>.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+
+        <div className="col g16">
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">Review history</div>
+                <div className="sub">Every decision is preserved.</div>
+              </div>
+            </div>
+            {reviewsQuery.isPending ? (
+              <SkeletonText lines={3} />
+            ) : reviewsQuery.data?.length ? (
+              <div className="tl">
+                {reviewsQuery.data.map((review) => (
+                  <div className="tl-i hot" key={review.id ?? `${review.decision}-${review.createdAt}`}>
+                    <div className="row between g8">
+                      <span className="t-sm strong">{formatEnum(review.decision)}</span>
+                      <span className="t-cap muted">{formatDate(review.createdAt)}</span>
+                    </div>
+                    {review.reason ? <div className="t-cap muted">{review.reason}</div> : null}
+                    {review.reviewer?.fullName ? (
+                      <div className="t-cap muted2">by {review.reviewer.fullName}</div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                icon="clock"
+                title="No decisions yet"
+                description="Review decisions will appear here."
+              />
+            )}
+          </Card>
+
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">Registration</div>
+                <div className="sub">Confirmation follows a verified payment.</div>
+              </div>
+            </div>
+            <Link className="btn secondary s" href={`/registrations/${submission.registrationId}`}>
+              Open registration
+            </Link>
+          </Card>
+        </div>
+      </div>
+
+      <Dialog
+        open={Boolean(action)}
+        onClose={() => setAction(null)}
+        title={copy?.label ?? "Review"}
+        description={
+          action === "verify"
+            ? "Verifying may confirm the registration if approval is already satisfied."
+            : "This is recorded on the submission and shown to the participant."
+        }
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setAction(null)}
+              disabled={submitAction.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={copy?.tone ?? "primary"}
+              loading={submitAction.isPending}
+              disabled={copy?.required ? text.trim().length < 3 : false}
+              onClick={() => submitAction.mutate()}
+            >
+              {copy?.label ?? "Confirm"}
+            </Button>
+          </>
+        }
+      >
+        <Field
+          label={action === "note" ? "Note" : action === "verify" ? "Note (optional)" : "Reason"}
+          htmlFor="review-text"
+          required={copy?.required}
+          hint="3–500 characters."
+        >
+          <Textarea
+            id="review-text"
+            rows={4}
+            value={text}
+            onChange={(changeEvent) => setText(changeEvent.target.value)}
+            autoFocus
+          />
+        </Field>
+      </Dialog>
+    </>
+  );
+}

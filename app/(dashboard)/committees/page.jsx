@@ -1,0 +1,132 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { PageHeader } from "@/components/layout/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Icon } from "@/components/ui/icons";
+import { EmptyState, ErrorState } from "@/components/ui/state";
+import { SkeletonText } from "@/components/ui/skeleton";
+import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { listMyCommittees, listTasks } from "@/lib/api/committees";
+import { formatDate, formatTitle } from "@/lib/format";
+import { queryKeys } from "@/lib/query-keys";
+
+export default function MyCommitteesPage() {
+  const [selected, setSelected] = useState("");
+
+  const committees = useAuthedQuery({
+    queryKey: queryKeys.myCommittees,
+    queryFn: () => listMyCommittees(),
+  });
+
+  const active = selected || committees.data?.[0]?.id || "";
+
+  const tasks = useAuthedQuery({
+    queryKey: queryKeys.tasks(active, { limit: 50 }),
+    queryFn: () => listTasks(active, { limit: 50 }),
+    enabled: Boolean(active),
+  });
+
+  return (
+    <>
+      <PageHeader
+        title="Committees"
+        description="Your committee memberships and the tasks assigned to them."
+        actions={
+          <Link className="btn secondary" href="/events">
+            <Icon name="events" size={15} />
+            Events
+          </Link>
+        }
+      />
+
+      {committees.isPending ? (
+        <Card>
+          <SkeletonText lines={4} />
+        </Card>
+      ) : committees.error ? (
+        <Card>
+          <ErrorState error={committees.error} onRetry={() => committees.refetch()} />
+        </Card>
+      ) : committees.data?.length ? (
+        <div className="split-l">
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">My committees</div>
+                <div className="sub">{committees.data.length} membership(s)</div>
+              </div>
+            </div>
+            <div className="col g2">
+              {committees.data.map((committee) => (
+                <button
+                  key={committee.id}
+                  type="button"
+                  className={`qrow ${committee.id === active ? "pick" : ""}`.trim()}
+                  onClick={() => setSelected(committee.id)}
+                >
+                  <span className="li-ic brand">
+                    <Icon name="layers" size={14} />
+                  </span>
+                  <span className="grow" style={{ minWidth: 0, textAlign: "left" }}>
+                    <span className="t-sm strong" style={{ display: "block" }}>
+                      {committee.name ?? formatTitle(committee.type)}
+                    </span>
+                    <span className="t-cap muted">{formatTitle(committee.roleInCommittee ?? committee.role ?? "MEMBER")}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Card>
+
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">Tasks</div>
+                <div className="sub">A plain member can update only status and notes of their own task.</div>
+              </div>
+            </div>
+            {tasks.isPending ? (
+              <SkeletonText lines={4} />
+            ) : tasks.error ? (
+              <ErrorState error={tasks.error} onRetry={() => tasks.refetch()} />
+            ) : tasks.data?.items?.length ? (
+              <div className="col g2">
+                {tasks.data.items.map((task) => (
+                  <div className="row between panel" key={task.id}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="t-sm strong">{task.title}</div>
+                      <div className="t-cap muted">
+                        {task.assignee?.fullName ?? "Unassigned"}
+                        {task.dueAt ? ` · due ${formatDate(task.dueAt)}` : ""}
+                      </div>
+                    </div>
+                    <Badge tone={task.status === "DONE" ? "ok" : task.status === "IN_PROGRESS" ? "warn" : "neutral"}>
+                      {formatTitle(task.status ?? "TODO")}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                icon="clipboard"
+                title="No tasks"
+                description="Tasks created for this committee appear here."
+              />
+            )}
+          </Card>
+        </div>
+      ) : (
+        <Card>
+          <EmptyState
+            icon="layers"
+            title="No committee memberships"
+            description="You are not a member of any event committee yet."
+          />
+        </Card>
+      )}
+    </>
+  );
+}
