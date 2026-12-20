@@ -7,26 +7,46 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Button, IconButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog } from "@/components/ui/dialog";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { DataTable } from "@/components/ui/data-table";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { listDepartments } from "@/lib/api/departments";
-import { createVenue, listVenues, updateVenue } from "@/lib/api/venues";
+import { createVenue, deleteVenue, listVenues, updateVenue } from "@/lib/api/venues";
 import { usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
 const PAGE_SIZE = 20;
-const EMPTY = { name: "", location: "", capacity: "", departmentId: "", status: "ACTIVE" };
+const EMPTY = {
+  name: "",
+  location: "",
+  capacity: "",
+  description: "",
+  departmentId: "",
+  status: "ACTIVE",
+};
 
 export default function VenuesPage() {
+  return (
+    <PermissionGate
+      any={["venue:manage"]}
+      title="Venue management is not available to you"
+      description="Only a Super Admin can manage the venue catalogue."
+    >
+      <VenuesContent />
+    </PermissionGate>
+  );
+}
+
+function VenuesContent() {
   const { can } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -38,6 +58,7 @@ export default function VenuesPage() {
   const [dialog, setDialog] = useState(null);
   const [form, setForm] = useState(EMPTY);
   const [formError, setFormError] = useState(null);
+  const [removeTarget, setRemoveTarget] = useState(null);
 
   const filters = { page, limit: PAGE_SIZE, q: debouncedSearch, status };
   const { data, isPending, error, refetch } = useAuthedQuery({
@@ -54,14 +75,27 @@ export default function VenuesPage() {
 
   const save = useMutation({
     mutationFn: () => {
+      const location = form.location.trim();
+      const description = form.description.trim();
+      if (dialog.mode === "edit") {
+        return updateVenue(dialog.venue.id, {
+          name: form.name.trim(),
+          location: location || null,
+          capacity: form.capacity ? Number(form.capacity) : null,
+          description: description || null,
+          departmentId: form.departmentId || null,
+          status: form.status,
+        });
+      }
       const body = {
         name: form.name.trim(),
-        ...(form.location.trim() ? { location: form.location.trim() } : {}),
+        ...(location ? { location } : {}),
         ...(form.capacity ? { capacity: Number(form.capacity) } : {}),
+        ...(description ? { description } : {}),
         ...(form.departmentId ? { departmentId: form.departmentId } : {}),
         status: form.status,
       };
-      return dialog.mode === "edit" ? updateVenue(dialog.venue.id, body) : createVenue(body);
+      return createVenue(body);
     },
     onSuccess: () => {
       toast.ok(dialog.mode === "edit" ? "Venue updated" : "Venue created");
@@ -69,6 +103,19 @@ export default function VenuesPage() {
       queryClient.invalidateQueries({ queryKey: ["venues"] });
     },
     onError: (mutationError) => setFormError(describeError(mutationError)),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id) => deleteVenue(id),
+    onSuccess: () => {
+      toast.ok("Venue removed");
+      setRemoveTarget(null);
+      queryClient.invalidateQueries({ queryKey: ["venues"] });
+    },
+    onError: (mutationError) => {
+      setRemoveTarget(null);
+      toast.error("Could not remove venue", describeError(mutationError));
+    },
   });
 
   const columns = [
@@ -137,6 +184,7 @@ export default function VenuesPage() {
                   name: row.name,
                   location: row.location ?? "",
                   capacity: row.capacity ? String(row.capacity) : "",
+                  description: row.description ?? "",
                   departmentId: row.department?.id ?? "",
                   status: row.status,
                 });
@@ -145,6 +193,11 @@ export default function VenuesPage() {
               }}
             >
               Edit
+            </Button>
+          ) : null}
+          {can("venue:manage") && row.status === "ACTIVE" ? (
+            <Button variant="ghost" size="sm" onClick={() => setRemoveTarget(row)}>
+              Remove
             </Button>
           ) : null}
         </div>
@@ -156,26 +209,20 @@ export default function VenuesPage() {
     <>
       <PageHeader
         title="Venues"
-        description="University rooms and department-owned spaces. Approvals prevent overlapping bookings."
+        description="Managed rooms. A room selected on an approved event is booked automatically."
         actions={
-          <>
-            <Link className="btn secondary" href="/venues/requests">
-              <Icon name="approve" size={15} />
-              Room requests
-            </Link>
-            {can("venue:manage") ? (
-              <Button
-                onClick={() => {
-                  setForm(EMPTY);
-                  setFormError(null);
-                  setDialog({ mode: "create" });
-                }}
-              >
-                <Icon name="plus" size={15} />
-                New venue
-              </Button>
-            ) : null}
-          </>
+          can("venue:manage") ? (
+            <Button
+              onClick={() => {
+                setForm(EMPTY);
+                setFormError(null);
+                setDialog({ mode: "create" });
+              }}
+            >
+              <Icon name="plus" size={15} />
+              New venue
+            </Button>
+          ) : null
         }
       />
 
@@ -234,7 +281,7 @@ export default function VenuesPage() {
         open={Boolean(dialog)}
         onClose={() => setDialog(null)}
         title={dialog?.mode === "edit" ? "Edit venue" : "New venue"}
-        description="Rooms with an owner department are requested by that department's head."
+        description="Update the room catalogue. Events book the selected room automatically on approval."
         width={560}
         footer={
           <>
@@ -283,6 +330,16 @@ export default function VenuesPage() {
             />
           </Field>
         </div>
+        <Field label="Description" htmlFor="venue-description">
+          <Textarea
+            id="venue-description"
+            rows={3}
+            value={form.description}
+            onChange={(changeEvent) =>
+              setForm((current) => ({ ...current, description: changeEvent.target.value }))
+            }
+          />
+        </Field>
         <div className="grid g-2">
           <Field label="Owner department" htmlFor="venue-department">
             <Select
@@ -314,6 +371,22 @@ export default function VenuesPage() {
           </Field>
         </div>
       </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        onClose={() => setRemoveTarget(null)}
+        title="Remove this venue?"
+        description="The room is deactivated and removed from event selection. Venues with upcoming booked events cannot be removed."
+        confirmLabel="Remove"
+        tone="danger"
+        loading={remove.isPending}
+        onConfirm={() => remove.mutate(removeTarget.id)}
+      >
+        <div className="panel">
+          <div className="t-sm strong">{removeTarget?.name}</div>
+          <div className="t-cap muted">{removeTarget?.location ?? "No location set"}</div>
+        </div>
+      </ConfirmDialog>
     </>
   );
 }

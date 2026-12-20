@@ -13,13 +13,15 @@ describe("queryKeys", () => {
       queryKeys.user("u1"),
       queryKeys.userRoles("u1"),
       queryKeys.events("manage", { page: 2 }),
+      queryKeys.publicEvents({ limit: 100 }),
       queryKeys.event("e1"),
       queryKeys.eventHistory("e1", 2),
       queryKeys.sessions("e1"),
       queryKeys.speakers("e1"),
       queryKeys.assignments("e1"),
+      queryKeys.assignableUsers("e1", { q: "student" }),
       queryKeys.registrations("e1", { status: "PENDING" }),
-      queryKeys.myRegistrations({ page: 1 }),
+      queryKeys.myRegistrations({ limit: 100 }),
       queryKeys.registration("r1"),
       queryKeys.registrationHistory("r1"),
       queryKeys.registrationCertificate("r1"),
@@ -30,14 +32,12 @@ describe("queryKeys", () => {
       queryKeys.submission("s1"),
       queryKeys.submissionProof("s1"),
       queryKeys.submissionReviews("s1"),
-      queryKeys.refunds("r1"),
       queryKeys.venues({}),
       queryKeys.venue("v1"),
       queryKeys.venueSchedule("v1"),
       queryKeys.allocations({}),
       queryKeys.eventAllocations("e1"),
       queryKeys.attendance("e1", {}),
-      queryKeys.ticket("r1"),
       queryKeys.committees("e1"),
       queryKeys.committee("c1"),
       queryKeys.tasks("c1", {}),
@@ -76,7 +76,6 @@ describe("queryKeys", () => {
     expect(queryKeys.registration("r1")[0]).toBe("registration");
     expect(queryKeys.registrationHistory("r1").slice(0, 2)).toEqual(["registration", "r1"]);
     expect(queryKeys.registrationCertificate("r1").slice(0, 2)).toEqual(["registration", "r1"]);
-    expect(queryKeys.refunds("r1").slice(0, 2)).toEqual(["registration", "r1"]);
   });
 
   it("carries server filters in the key", () => {

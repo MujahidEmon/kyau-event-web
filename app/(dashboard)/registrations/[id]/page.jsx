@@ -6,7 +6,8 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { PageHeader } from "@/components/layout/page-header";
-import { RefundPanel } from "@/components/payments/refund-panel";
+import { PaymentReviewDialog } from "@/components/payments/payment-review-dialog";
+import { PaymentSubmissionForm } from "@/components/registrations/payment-submission-form";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,36 +18,38 @@ import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
-import { getTicket, reissueTicket } from "@/lib/api/attendance";
+import { previewTicketEmail, reissueTicket, sendTicketEmail } from "@/lib/api/attendance";
 import { downloadCertificate, getRegistrationCertificate } from "@/lib/api/certificates";
-import { listRegistrationPayments } from "@/lib/api/payments";
+import { getPaymentConfig, listRegistrationPayments } from "@/lib/api/payments";
 import {
   approveRegistration,
-  cancelRegistration,
   getRegistration,
   getRegistrationHistory,
   rejectRegistration,
-  waitlistRegistration,
 } from "@/lib/api/registrations";
 import { useAuth, usePermissions } from "@/lib/auth-context";
 import { saveBlob } from "@/lib/download";
 import { describeError } from "@/lib/errors";
-import { formatDate, formatDateTime, formatEnum, formatMoney } from "@/lib/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatEnum,
+  formatMoney,
+} from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
 export default function RegistrationDetailPage() {
   const params = useParams();
   const id = params?.id;
   const { me } = useAuth();
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelReason, setCancelReason] = useState("");
-  const [showTicket, setShowTicket] = useState(false);
+  const [reissued, setReissued] = useState(null);
+  const [selectedPaymentId, setSelectedPaymentId] = useState(null);
 
   const registrationQuery = useAuthedQuery({
     queryKey: queryKeys.registration(id),
@@ -54,6 +57,10 @@ export default function RegistrationDetailPage() {
     enabled: Boolean(id),
   });
   const registration = registrationQuery.data;
+  const isOwner = Boolean(registration && me?.id && registration.userId === me.id);
+  const paymentStatus = registration?.paymentStatus;
+  const canSubmitPayment =
+    isOwner && ["UNPAID", "RESUBMISSION_REQUIRED"].includes(paymentStatus);
 
   const historyQuery = useAuthedQuery({
     queryKey: queryKeys.registrationHistory(id),
@@ -67,12 +74,24 @@ export default function RegistrationDetailPage() {
     enabled: Boolean(registration),
   });
 
-  const canReadCertificate = can("certificate:read_self") || can("certificate:issue");
+  const paymentConfigQuery = useAuthedQuery({
+    queryKey: queryKeys.paymentConfig(registration?.eventId),
+    queryFn: () => getPaymentConfig(registration.eventId),
+    enabled: Boolean(registration?.eventId) && canSubmitPayment,
+    retry: false,
+  });
+
   const certificateQuery = useAuthedQuery({
     queryKey: queryKeys.registrationCertificate(id),
     queryFn: () => getRegistrationCertificate(id),
     enabled:
-      Boolean(registration) && registration.status === "CONFIRMED" && canReadCertificate,
+      Boolean(registration) &&
+      registration.status === "CONFIRMED" &&
+      canForEvent(
+        "certificate:issue",
+        registration?.eventId,
+        registration?.event?.departmentId,
+      ),
     retry: false,
   });
 
@@ -83,22 +102,63 @@ export default function RegistrationDetailPage() {
       toast.error("Download failed", describeError(mutationError)),
   });
 
-  const ticketQuery = useAuthedQuery({
-    queryKey: queryKeys.ticket(id),
-    queryFn: () => getTicket(id),
-    enabled: Boolean(registration) && showTicket && registration?.status === "CONFIRMED",
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: "always",
-  });
-
   const reissue = useMutation({
-    mutationFn: () => reissueTicket(ticketQuery.data?.ticketId),
-    onSuccess: () => {
-      ticketQuery.refetch();
+    mutationFn: (ticketId) => reissueTicket(ticketId),
+    onSuccess: (data) => {
+      setReissued(data);
+      queryClient.invalidateQueries({ queryKey: ["registration", id] });
       toast.ok("Ticket reissued", "The previous QR no longer checks in.");
     },
     onError: (error) => toast.error("Reissue failed", describeError(error)),
+  });
+
+  const sendEmail = useMutation({
+    mutationFn: () => sendTicketEmail(id),
+    onSuccess: (data) => {
+      if (data?.queued === false) {
+        toast.error("Could not queue ticket email", "Please try again in a moment.");
+        return;
+      }
+      if (!data?.providerConfigured) {
+        toast.warn(
+          "Email provider not configured",
+          "Ticket email was prepared, but no provider is set. Use Preview email or set RESEND_API_KEY on the server.",
+        );
+        return;
+      }
+      if (data?.status === "SENT") {
+        toast.ok(
+          "Ticket email sent",
+          `Sent to ${registration?.user?.email ?? "the participant"}.`,
+        );
+        return;
+      }
+      if (data?.lastError) {
+        toast.error("Ticket email was not delivered", data.lastError);
+        return;
+      }
+      toast.ok("Ticket email queued", "Delivery will be retried automatically if needed.");
+    },
+    onError: (error) => toast.error("Could not send ticket email", describeError(error)),
+  });
+
+  const previewEmail = useMutation({
+    mutationFn: () => previewTicketEmail(id),
+    onSuccess: (data) => {
+      const blob = new Blob([data.html], { type: "text/html" });
+      const url = URL.createObjectURL(blob);
+      const popup = window.open("", "_blank");
+      if (popup) {
+        popup.location.href = url;
+      } else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `ticket-email-${id.slice(0, 8)}.html`;
+        link.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    },
+    onError: (error) => toast.error("Could not preview ticket email", describeError(error)),
   });
 
   const refresh = () => {
@@ -107,7 +167,6 @@ export default function RegistrationDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["registrations", registration.eventId] });
       queryClient.invalidateQueries({ queryKey: queryKeys.event(registration.eventId) });
     }
-    queryClient.invalidateQueries({ queryKey: ["registrations", "me"] });
     queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
   };
 
@@ -120,15 +179,6 @@ export default function RegistrationDetailPage() {
     onError: (mutationError) => toast.error("Could not approve", describeError(mutationError)),
   });
 
-  const waitlist = useMutation({
-    mutationFn: () => waitlistRegistration(id),
-    onSuccess: () => {
-      toast.ok("Moved to the waiting list");
-      refresh();
-    },
-    onError: (mutationError) => toast.error("Could not waitlist", describeError(mutationError)),
-  });
-
   const reject = useMutation({
     mutationFn: () => rejectRegistration(id, reason.trim()),
     onSuccess: () => {
@@ -138,17 +188,6 @@ export default function RegistrationDetailPage() {
       refresh();
     },
     onError: (mutationError) => toast.error("Could not reject", describeError(mutationError)),
-  });
-
-  const cancel = useMutation({
-    mutationFn: () => cancelRegistration(id, cancelReason.trim() || undefined),
-    onSuccess: () => {
-      toast.ok("Registration cancelled");
-      setCancelling(false);
-      setCancelReason("");
-      refresh();
-    },
-    onError: (mutationError) => toast.error("Could not cancel", describeError(mutationError)),
   });
 
   if (registrationQuery.isPending) {
@@ -167,10 +206,19 @@ export default function RegistrationDetailPage() {
     );
   }
 
-  const isOwner = registration.userId === me?.id;
-  const canSeeAnswers = isOwner || can("registration:read_participant_data");
-  const canReview = ["PENDING", "APPROVED", "WAITLISTED", "CONFIRMED"].includes(registration.status);
-  const paymentStatus = registration.paymentStatus;
+  const canReg = (key) =>
+    canForEvent(key, registration.eventId, registration.event?.departmentId);
+  const canSeeAnswers = isOwner || canReg("registration:read_participant_data");
+  const canApproveRegistration =
+    canReg("registration:approve") && registration.status === "PENDING";
+  const canRejectRegistration =
+    canReg("registration:reject") && registration.status === "PENDING";
+  const activeTicket = (registration.tickets ?? []).find((ticket) => ticket.status === "ACTIVE");
+  const canReissueTicket = canReg("event:update");
+  const canSendTicketEmail =
+    canReg("event:update") || canReg("payment:verify") || canReg("registration:approve");
+  const canReadCertificate = canReg("certificate:issue");
+  const certificate = certificateQuery.data;
 
   return (
     <>
@@ -185,32 +233,20 @@ export default function RegistrationDetailPage() {
         }
         actions={
           <>
-            <Link className="btn secondary" href={`/registrations`}>
+            <Link className="btn secondary" href={isOwner ? "/dashboard" : "/registrations"}>
               <Icon name="back" size={15} />
-              All registrations
+              {isOwner ? "Back to dashboard" : "All registrations"}
             </Link>
-            {can("registration:approve") && ["PENDING", "WAITLISTED"].includes(registration.status) ? (
+            {canApproveRegistration ? (
               <Button onClick={() => approve.mutate()} loading={approve.isPending}>
                 <Icon name="approve" size={15} />
-                {registration.status === "WAITLISTED" ? "Promote & approve" : "Approve"}
+                Approve
               </Button>
             ) : null}
-            {can("registration:waitlist") && ["PENDING", "APPROVED"].includes(registration.status) ? (
-              <Button variant="secondary" onClick={() => waitlist.mutate()} loading={waitlist.isPending}>
-                Waitlist
-              </Button>
-            ) : null}
-            {can("registration:reject") && canReview ? (
+            {canRejectRegistration ? (
               <Button variant="danger" onClick={() => setRejecting(true)}>
                 <Icon name="reject" size={15} />
                 Reject
-              </Button>
-            ) : null}
-            {isOwner &&
-            can("registration:cancel_self") &&
-            ["PENDING", "APPROVED", "CONFIRMED"].includes(registration.status) ? (
-              <Button variant="ghost" onClick={() => setCancelling(true)}>
-                Cancel my registration
               </Button>
             ) : null}
           </>
@@ -260,11 +296,16 @@ export default function RegistrationDetailPage() {
                 </div>
               </div>
             </div>
-            {registration.status === "APPROVED" && paymentStatus !== "WAIVED" ? (
+            {registration.status === "APPROVED" &&
+            !["WAIVED", "VERIFIED"].includes(paymentStatus) ? (
               <div className="banner info mt12">
                 <Icon name="info" size={15} />
                 <span>
-                  Approved, but not confirmed. A verified payment is still required.
+                  {["SUBMITTED", "UNDER_REVIEW"].includes(paymentStatus)
+                    ? "Approved, but not confirmed. Payment is submitted and awaiting verification."
+                    : ["REJECTED", "RESUBMISSION_REQUIRED"].includes(paymentStatus)
+                      ? "Approved, but not confirmed. The payment submission needs attention."
+                      : "Approved, but not confirmed. A verified payment is still required."}
                 </span>
               </div>
             ) : null}
@@ -300,22 +341,49 @@ export default function RegistrationDetailPage() {
             </div>
             {paymentsQuery.isPending ? (
               <SkeletonText lines={2} />
+            ) : paymentsQuery.error ? (
+              <ErrorState error={paymentsQuery.error} onRetry={() => paymentsQuery.refetch()} />
             ) : paymentsQuery.data?.length ? (
               <div className="col g2">
                 {paymentsQuery.data.map((payment) => (
-                  <Link
+                  <button
+                    type="button"
                     className="row between panel"
                     key={payment.id}
-                    href={`/payment-submissions/${payment.id}`}
+                    style={{ width: "100%", textAlign: "left" }}
+                    onClick={() => setSelectedPaymentId(payment.id)}
                   >
-                    <span>
+                    <span className="grow" style={{ minWidth: 0 }}>
                       <span className="t-sm strong">{formatMoney(payment.amount)}</span>
                       <span className="t-cap muted" style={{ display: "block" }}>
                         {formatEnum(payment.method)} · {formatDate(payment.submittedAt)}
                       </span>
+                      {payment.note ? (
+                        <span
+                          className="t-cap"
+                          style={{
+                            display: "block",
+                            marginTop: 2,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                          title={payment.note}
+                        >
+                          {payment.note}
+                        </span>
+                      ) : null}
+                      {payment.reviews?.[0]?.reason ? (
+                        <span className="t-cap" style={{ display: "block", color: "var(--bad-ink)" }}>
+                          {payment.reviews[0].reason}
+                        </span>
+                      ) : null}
                     </span>
-                    <StatusBadge status={payment.status} />
-                  </Link>
+                    <span className="row g6">
+                      <StatusBadge status={payment.status} />
+                      <Icon name="chevr" size={14} />
+                    </span>
+                  </button>
                 ))}
               </div>
             ) : (
@@ -326,6 +394,27 @@ export default function RegistrationDetailPage() {
               />
             )}
           </Card>
+
+          {canSubmitPayment ? (
+            paymentConfigQuery.isPending ? (
+              <Card>
+                <SkeletonText lines={4} />
+              </Card>
+            ) : paymentConfigQuery.error ? (
+              <Card>
+                <ErrorState
+                  error={paymentConfigQuery.error}
+                  onRetry={() => paymentConfigQuery.refetch()}
+                />
+              </Card>
+            ) : paymentConfigQuery.data?.isPaid ? (
+              <PaymentSubmissionForm
+                registration={registration}
+                config={paymentConfigQuery.data}
+              />
+            ) : null
+          ) : null}
+
         </div>
 
         <div className="col g16">
@@ -334,71 +423,80 @@ export default function RegistrationDetailPage() {
               <div className="card-h">
                 <div>
                   <div className="t-card">Ticket</div>
-                  <div className="sub">Each fetch rotates the token.</div>
+                  <div className="sub">Staff actions: reissue or email the participant&apos;s ticket.</div>
                 </div>
               </div>
-              {!isOwner ? (
-                <EmptyState
-                  icon="qr"
-                  title="Ticket is private"
-                  description="Only the participant can open their ticket. Staff use the event's attendance screen to check participants in."
-                />
-              ) : showTicket ? (
-                ticketQuery.isPending ? (
-                  <SkeletonText lines={4} />
-                ) : ticketQuery.error ? (
-                  ticketQuery.error.status === 403 || ticketQuery.error.status === 404 ? (
-                    <EmptyState
-                      icon="qr"
-                      title="No active ticket"
-                      description="A ticket is issued only once the registration is confirmed."
-                    />
-                  ) : (
-                    <ErrorState error={ticketQuery.error} onRetry={() => ticketQuery.refetch()} />
-                  )
+              <div className="col g8">
+                <p className="t-cap muted">
+                  The participant opens their own rotating QR in the mobile app. Staff with event
+                  access can reissue or email a ticket; check-in uses the event attendance screen.
+                </p>
+                {activeTicket ? (
+                  <div className="kv">
+                    <span className="k">Active ticket</span>
+                    <span className="v">issued {formatDate(activeTicket.issuedAt)}</span>
+                  </div>
                 ) : (
-                  <div className="col g10 ticket-print" style={{ alignItems: "center" }}>
+                  <EmptyState
+                    icon="qr"
+                    title="No active ticket"
+                    description="The participant may already be checked in or hold a revoked ticket."
+                  />
+                )}
+                {activeTicket && canReissueTicket ? (
+                  <div className="row g8 wrap">
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      onClick={() => reissue.mutate(activeTicket.id)}
+                      loading={reissue.isPending}
+                    >
+                      <Icon name="ticket" size={13} />
+                      Reissue ticket
+                    </Button>
+                  </div>
+                ) : null}
+                {reissued ? (
+                  <div className="col g8 ticket-print" style={{ alignItems: "center" }}>
                     <div style={{ background: "#fff", padding: 12, borderRadius: 12 }}>
-                      <QRCodeSVG value={ticketQuery.data?.qrPayload ?? ""} size={168} />
+                      <QRCodeSVG value={reissued.qrPayload ?? ""} size={168} />
                     </div>
                     <p className="t-cap muted center">
-                      {formatEnum(ticketQuery.data?.status)} · issued{" "}
-                      {formatDate(ticketQuery.data?.issuedAt)}
+                      New ticket issued {formatDate(reissued.issuedAt)} — hand this QR to the
+                      participant.
                     </p>
-                    <div className="row g8">
-                      <Button
-                        variant="secondary"
-                        size="s"
-                        onClick={() => ticketQuery.refetch()}
-                        loading={ticketQuery.isFetching}
-                      >
-                        <Icon name="refresh" size={13} />
-                        Rotate token
-                      </Button>
-                      <Button variant="secondary" size="s" onClick={() => window.print()}>
-                        <Icon name="download" size={13} />
-                        Print
-                      </Button>
-                      {can("event:update") && ticketQuery.data?.ticketId ? (
-                        <Button
-                          variant="ghost"
-                          size="s"
-                          onClick={() => reissue.mutate()}
-                          loading={reissue.isPending}
-                        >
-                          <Icon name="ticket" size={13} />
-                          Reissue
-                        </Button>
-                      ) : null}
-                    </div>
                   </div>
-                )
-              ) : (
-                <Button variant="secondary" onClick={() => setShowTicket(true)}>
-                  <Icon name="qr" size={15} />
-                  Show ticket
-                </Button>
-              )}
+                ) : null}
+                <div className="banner info">
+                  <Icon name="mail" size={15} />
+                  <span>
+                    Ticket email goes to{" "}
+                    <strong>{registration.user?.email ?? "the participant"}</strong>.
+                  </span>
+                </div>
+                {canSendTicketEmail ? (
+                  <div className="row g8 wrap">
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      onClick={() => sendEmail.mutate()}
+                      loading={sendEmail.isPending}
+                    >
+                      <Icon name="send" size={13} />
+                      Send Ticket
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="s"
+                      onClick={() => previewEmail.mutate()}
+                      loading={previewEmail.isPending}
+                    >
+                      <Icon name="eye" size={13} />
+                      Preview email
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             </Card>
           ) : null}
 
@@ -425,20 +523,16 @@ export default function RegistrationDetailPage() {
                     onRetry={() => certificateQuery.refetch()}
                   />
                 )
-              ) : certificateQuery.data ? (
+              ) : certificate ? (
                 <div className="col g8">
                   <div className="row between g8">
-                    <StatusBadge status={certificateQuery.data.status} />
-                    <span className="t-cap muted">
-                      {formatDate(certificateQuery.data.issuedAt)}
-                    </span>
+                    <StatusBadge status={certificate.status} />
+                    <span className="t-cap muted">{formatDate(certificate.issuedAt)}</span>
                   </div>
-                  {certificateQuery.data.serial ?? certificateQuery.data.verifyCode ? (
+                  {certificate.certificateNumber ? (
                     <div className="kv">
                       <span className="k">Reference</span>
-                      <span className="v mono">
-                        {certificateQuery.data.serial ?? certificateQuery.data.verifyCode}
-                      </span>
+                      <span className="v mono">{certificate.certificateNumber}</span>
                     </div>
                   ) : null}
                   <div className="row g8 wrap">
@@ -446,15 +540,15 @@ export default function RegistrationDetailPage() {
                       variant="secondary"
                       size="s"
                       loading={downloadCertificateFile.isPending}
-                      onClick={() => downloadCertificateFile.mutate(certificateQuery.data.id)}
+                      onClick={() => downloadCertificateFile.mutate(certificate.id)}
                     >
                       <Icon name="download" size={13} />
                       Download PDF
                     </Button>
-                    {certificateQuery.data.verifyCode ? (
+                    {certificate.verificationCode ? (
                       <a
                         className="btn ghost s"
-                        href={`/certifications/verify/${certificateQuery.data.verifyCode}`}
+                        href={`/certifications/verify/${certificate.verificationCode}`}
                         target="_blank"
                         rel="noreferrer"
                       >
@@ -468,8 +562,6 @@ export default function RegistrationDetailPage() {
             </Card>
           ) : null}
 
-          <RefundPanel registrationId={id} />
-
           <Card>
             <div className="card-h">
               <div>
@@ -479,6 +571,8 @@ export default function RegistrationDetailPage() {
             </div>
             {historyQuery.isPending ? (
               <SkeletonText lines={3} />
+            ) : historyQuery.error ? (
+              <ErrorState error={historyQuery.error} onRetry={() => historyQuery.refetch()} />
             ) : historyQuery.data?.items?.length ? (
               <div className="tl">
                 {historyQuery.data.items.map((entry) => (
@@ -533,35 +627,15 @@ export default function RegistrationDetailPage() {
         </Field>
       </Dialog>
 
-      <Dialog
-        open={cancelling}
-        onClose={() => setCancelling(false)}
-        title="Cancel this registration?"
-        description="Cancellation is final for this seat. The reason is optional and is recorded in the history."
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setCancelling(false)}
-              disabled={cancel.isPending}
-            >
-              Keep registration
-            </Button>
-            <Button variant="danger" loading={cancel.isPending} onClick={() => cancel.mutate()}>
-              Cancel registration
-            </Button>
-          </>
-        }
-      >
-        <Field label="Reason (optional)" htmlFor="registration-cancel-reason">
-          <Textarea
-            id="registration-cancel-reason"
-            rows={3}
-            value={cancelReason}
-            onChange={(changeEvent) => setCancelReason(changeEvent.target.value)}
-          />
-        </Field>
-      </Dialog>
+      {selectedPaymentId ? (
+        <PaymentReviewDialog
+          key={selectedPaymentId}
+          submissionId={selectedPaymentId}
+          open
+          onClose={() => setSelectedPaymentId(null)}
+        />
+      ) : null}
     </>
   );
 }
+

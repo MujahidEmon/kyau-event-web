@@ -15,20 +15,21 @@ import { Select } from "@/components/ui/select";
 import { Icon } from "@/components/ui/icons";
 import { Segmented, Toolbar } from "@/components/ui/segmented";
 import { SkeletonText } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/state";
+import { AccessDenied, EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import {
   downloadCertificate,
   getCertificateConfig,
   issueCertificate,
+  listEligibleCertificates,
   listEventCertificates,
   putCertificateConfig,
   reissueCertificate,
   revokeCertificate,
 } from "@/lib/api/certificates";
-import { listEventRegistrations } from "@/lib/api/registrations";
-import { usePermissions } from "@/lib/auth-context";
+import { getEvent } from "@/lib/api/events";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { saveBlob } from "@/lib/download";
 import { describeError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
@@ -37,7 +38,8 @@ import { queryKeys } from "@/lib/query-keys";
 export default function EventCertificatesPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -47,10 +49,21 @@ export default function EventCertificatesPage() {
   const [revoking, setRevoking] = useState(null);
   const [reason, setReason] = useState("");
 
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canIssue = canForEvent("certificate:issue", eventId, departmentId);
+  const canRevoke = canForEvent("certificate:revoke", eventId, departmentId);
+  const canEditConfig = canForEvent("event:update", eventId, departmentId);
+  const canView = canIssue || canRevoke || canEditConfig;
+
   const configQuery = useAuthedQuery({
     queryKey: queryKeys.certificateConfig(eventId),
     queryFn: () => getCertificateConfig(eventId),
-    enabled: Boolean(eventId),
+    enabled: Boolean(eventId) && (canIssue || canEditConfig),
     retry: false,
   });
 
@@ -58,21 +71,27 @@ export default function EventCertificatesPage() {
   const certificates = useAuthedQuery({
     queryKey: queryKeys.certificates(eventId, filters),
     queryFn: () => listEventCertificates(eventId, filters),
-    enabled: Boolean(eventId) && can("certificate:issue"),
+    enabled: Boolean(eventId) && canIssue,
     placeholderData: keepPreviousData,
   });
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["certificates", eventId] });
     queryClient.invalidateQueries({ queryKey: queryKeys.certificateConfig(eventId) });
+    if (eventId) {
+      queryClient.invalidateQueries({ queryKey: ["event", eventId, "certificate-eligible"] });
+    }
   };
 
   const participants = useAuthedQuery({
-    queryKey: [...queryKeys.registrations(eventId, { status: "CONFIRMED" }), "certificate-picker"],
-    queryFn: () => listEventRegistrations(eventId, { limit: 100, status: "CONFIRMED" }),
-    enabled: Boolean(eventId) && can("certificate:issue"),
+    queryKey: ["event", eventId, "certificate-eligible"],
+    queryFn: () => listEligibleCertificates(eventId, { limit: 50 }),
+    enabled: Boolean(eventId) && canIssue,
     staleTime: 60_000,
   });
+  const eligibleParticipants = (participants.data?.items ?? []).filter(
+    (participant) => !participant.alreadyIssued,
+  );
 
   const reissue = useMutation({
     mutationFn: (id) => reissueCertificate(id),
@@ -117,9 +136,13 @@ export default function EventCertificatesPage() {
       render: (row) => (
         <div>
           <div className="t-sm strong">
-            {row.registration?.user?.fullName ?? row.registrationId?.slice(0, 8)}
+            {row.recipientName ??
+              row.registration?.user?.fullName ??
+              row.registrationId?.slice(0, 8)}
           </div>
-          <div className="sub mono">{row.serial ?? row.verifyCode ?? row.id.slice(0, 8)}</div>
+          <div className="sub mono">
+            {row.certificateNumber ?? row.verificationCode ?? row.id.slice(0, 8)}
+          </div>
         </div>
       ),
     },
@@ -144,22 +167,22 @@ export default function EventCertificatesPage() {
           >
             Download
           </Button>
-          {row.verifyCode ? (
+          {row.verificationCode ? (
             <a
               className="btn ghost s"
-              href={`/certifications/verify/${row.verifyCode}`}
+              href={`/certifications/verify/${row.verificationCode}`}
               target="_blank"
               rel="noreferrer"
             >
               Verify
             </a>
           ) : null}
-          {can("certificate:revoke") && row.status !== "REVOKED" ? (
+          {canRevoke && row.status !== "REVOKED" ? (
             <Button variant="ghost" size="sm" onClick={() => setRevoking(row)}>
               Revoke
             </Button>
           ) : null}
-          {can("certificate:issue") ? (
+          {canIssue ? (
             <Button
               variant="ghost"
               size="sm"
@@ -173,6 +196,17 @@ export default function EventCertificatesPage() {
       ),
     },
   ];
+
+  if (!canView) {
+    return (
+      <div className="card">
+        <AccessDenied
+          title="Certificates are not available to you"
+          description="Certificate tools need certificate:issue, certificate:revoke or event:update on this event."
+        />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -199,7 +233,7 @@ export default function EventCertificatesPage() {
               key={configQuery.data ? "loaded" : "empty"}
               eventId={eventId}
               initial={configQuery.data}
-              readOnly={!can("event:update")}
+              readOnly={!canEditConfig}
               onSaved={() => {
                 toast.ok("Certificate configuration saved");
                 refresh();
@@ -216,7 +250,7 @@ export default function EventCertificatesPage() {
               <div className="sub">Issue one per confirmed, eligible registration.</div>
             </div>
           </div>
-          {can("certificate:issue") ? (
+          {canIssue ? (
             <>
               <Toolbar>
                 <div className="row g8">
@@ -227,14 +261,17 @@ export default function EventCertificatesPage() {
                     onChange={(changeEvent) => setRegistrationId(changeEvent.target.value)}
                   >
                     <option value="">
-                      {participants.isPending ? "Loading participants…" : "Select a participant…"}
+                      {participants.isPending
+                        ? "Loading participants…"
+                        : participants.error
+                          ? "Could not load eligible participants"
+                          : eligibleParticipants.length
+                            ? "Select a participant…"
+                            : "No eligible participants"}
                     </option>
-                    {(participants.data?.items ?? []).map((registration) => (
-                      <option key={registration.id} value={registration.id}>
-                        {registration.user?.fullName ?? "Participant"}
-                        {registration.user?.studentId
-                          ? ` · ${registration.user.studentId}`
-                          : ""}
+                    {eligibleParticipants.map((participant) => (
+                      <option key={participant.registrationId} value={participant.registrationId}>
+                        {participant.recipientName ?? "Participant"}
                       </option>
                     ))}
                   </Select>
@@ -249,6 +286,7 @@ export default function EventCertificatesPage() {
                   </Button>
                 </div>
                 <Segmented
+                  label="Filter certificates by status"
                   value={status}
                   onChange={(value) => {
                     setStatus(value);
@@ -261,20 +299,34 @@ export default function EventCertificatesPage() {
                   ]}
                 />
               </Toolbar>
-              <DataTable
-                columns={columns}
-                rows={certificates.data?.items}
-                loading={certificates.isPending}
-                meta={certificates.data?.meta}
-                onPageChange={setPage}
-                empty={
-                  <EmptyState
-                    icon="certificate"
-                    title="No certificates"
-                    description="Issue a certificate for an eligible confirmed registration."
-                  />
-                }
-              />
+              {participants.error ? (
+                <div className="banner bad" role="alert" style={{ marginBottom: 12 }}>
+                  <Icon name="alert" size={15} />
+                  <span>{describeError(participants.error)}</span>
+                </div>
+              ) : null}
+              {certificates.error ? (
+                <ErrorState
+                  error={certificates.error}
+                  onRetry={() => certificates.refetch()}
+                />
+              ) : (
+                <DataTable
+                  columns={columns}
+                  rows={certificates.data?.items}
+                  loading={certificates.isPending}
+                  meta={certificates.data?.meta}
+                  onPageChange={setPage}
+                  ariaLabel="Issued certificates"
+                  empty={
+                    <EmptyState
+                      icon="certificate"
+                      title="No certificates"
+                      description="Issue a certificate for an eligible confirmed registration."
+                    />
+                  }
+                />
+              )}
             </>
           ) : (
             <EmptyState

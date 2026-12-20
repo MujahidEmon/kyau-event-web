@@ -96,7 +96,12 @@ export default function ReportsIndexPage() {
               <div className="sub">Pick an event for its detailed report.</div>
             </div>
           </div>
-          <EventPicker value={eventId} onChange={setEventId} label="Event" />
+          <EventPicker
+            value={eventId}
+            onChange={setEventId}
+            label="Event"
+            anyPermissions={["report:read_assigned"]}
+          />
           <div className="row mt16">
             <Link
               className={`btn primary ${eventId ? "" : "disabled"}`.trim()}

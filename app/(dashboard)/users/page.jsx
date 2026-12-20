@@ -17,7 +17,9 @@ import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { listDepartments } from "@/lib/api/departments";
 import {
+  assignUserRole,
   createUser,
+  listRolesCatalog,
   listUsers,
   requestPasswordReset,
   revokeUserRole,
@@ -28,30 +30,17 @@ import { useAuth, usePermissions } from "@/lib/auth-context";
 import { SITE_URL } from "@/lib/env";
 import { describeError } from "@/lib/errors";
 import { formatDate, formatTitle } from "@/lib/format";
+import { SELECTABLE_ROLE_NAMES, roleLabel } from "@/lib/roles";
 import { queryKeys } from "@/lib/query-keys";
 
 const PAGE_SIZE = 20;
-const ROLE_NAMES = ["SUPER_ADMIN", "DEPT_ADMIN", "FACULTY", "FACULTY_STAFF", "STUDENT"];
-// HOD is the department-scoped DEPT_ADMIN designation; display it by its
-// operational name. Legacy role names are still labeled if they appear on old rows.
-const ROLE_LABELS = {
-  SUPER_ADMIN: "Super Admin",
-  DEPT_ADMIN: "HOD",
-  FACULTY: "Faculty",
-  FACULTY_STAFF: "Faculty Staff",
-  STUDENT: "Student",
-  ORGANIZER: "Faculty (legacy)",
-  COMMITTEE_MEMBER: "Committee Member",
-  VOLUNTEER: "Volunteer",
-  GUEST: "Guest",
-};
-const roleLabel = (name) => ROLE_LABELS[name] ?? formatTitle(name);
 const EMPTY_CREATE = {
   fullName: "",
   email: "",
   studentId: "",
   phone: "",
   departmentId: "",
+  roleId: "",
 };
 
 export default function UsersPage() {
@@ -71,6 +60,7 @@ export default function UsersPage() {
   const [createError, setCreateError] = useState(null);
   const [copyOnce, setCopyOnce] = useState(null);
   const [manage, setManage] = useState(null);
+  const [grantRoleId, setGrantRoleId] = useState("");
   const [confirmStatus, setConfirmStatus] = useState(null);
   const [resetResult, setResetResult] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -89,6 +79,17 @@ export default function UsersPage() {
     staleTime: 300_000,
   });
 
+  const canAssignRoles = can("user:assign_role");
+  const roleCatalog = useAuthedQuery({
+    queryKey: queryKeys.roleCatalog,
+    queryFn: listRolesCatalog,
+    enabled: canAssignRoles,
+    staleTime: 300_000,
+  });
+  const selectableRoles = (roleCatalog.data ?? []).filter((role) =>
+    SELECTABLE_ROLE_NAMES.includes(role.name),
+  );
+
   const create = useMutation({
     mutationFn: () =>
       createUser({
@@ -97,6 +98,7 @@ export default function UsersPage() {
         ...(createForm.studentId.trim() ? { studentId: createForm.studentId.trim() } : {}),
         ...(createForm.phone.trim() ? { phone: createForm.phone.trim() } : {}),
         ...(createForm.departmentId ? { departmentId: createForm.departmentId } : {}),
+        ...(createForm.roleId ? { roleIds: [createForm.roleId] } : {}),
       }),
     onSuccess: (result) => {
       setCreateOpen(false);
@@ -136,6 +138,33 @@ export default function UsersPage() {
     onError: (mutationError) => toast.error("Could not revoke", describeError(mutationError)),
   });
 
+  const grant = useMutation({
+    mutationFn: ({ userId, roleId }) => assignUserRole(userId, { roleId }),
+    onSuccess: (result) => {
+      toast.ok("Role granted");
+      setGrantRoleId("");
+      setManage((current) =>
+        current
+          ? {
+              ...current,
+              roles: [
+                ...(current.roles ?? []),
+                { id: result.role.id, name: result.role.name, departmentId: result.departmentId },
+              ],
+            }
+          : current,
+      );
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (mutationError) => toast.error("Could not grant role", describeError(mutationError)),
+  });
+
+  const unassignedRoles = selectableRoles.filter(
+    (role) =>
+      !(manage?.roles ?? []).some((assigned) => assigned.name === role.name) &&
+      (role.scopeType !== "DEPARTMENT" || Boolean(manage?.department?.id)),
+  );
+
   const update = useMutation({
     mutationFn: () => {
       const body = { fullName: editForm.fullName.trim() };
@@ -165,6 +194,11 @@ export default function UsersPage() {
     }
     if (createForm.email.trim() && !/^\S+@\S+\.\S+$/.test(createForm.email.trim())) {
       setCreateError("That email address is not valid.");
+      return;
+    }
+    const chosenRole = selectableRoles.find((item) => item.id === createForm.roleId);
+    if (chosenRole?.scopeType === "DEPARTMENT" && !createForm.departmentId) {
+      setCreateError("Choose a department for a department-scoped role (HOD or Faculty).");
       return;
     }
     setCreateError(null);
@@ -233,6 +267,7 @@ export default function UsersPage() {
             size="sm"
             onClick={() => {
               setEditOpen(false);
+              setGrantRoleId("");
               setManage(row);
             }}
           >
@@ -298,7 +333,7 @@ export default function UsersPage() {
                 }}
               >
                 <option value="">All roles</option>
-                {ROLE_NAMES.map((name) => (
+                {SELECTABLE_ROLE_NAMES.map((name) => (
                   <option key={name} value={name}>
                     {roleLabel(name)}
                   </option>
@@ -388,7 +423,7 @@ export default function UsersPage() {
           </Field>
         </div>
         <div className="grid g-2">
-          <Field label="Phone" htmlFor="user-phone">
+          <Field label="Contact no" htmlFor="user-phone">
             <Input
               id="user-phone"
               value={createForm.phone}
@@ -415,6 +450,29 @@ export default function UsersPage() {
             </Select>
           </Field>
         </div>
+        {canAssignRoles ? (
+          <Field
+            label="Role"
+            htmlFor="user-role"
+            hint="Department-scoped roles (HOD, Faculty) bind to the selected department."
+            error={roleCatalog.error ? describeError(roleCatalog.error) : undefined}
+          >
+            <Select
+              id="user-role"
+              value={createForm.roleId}
+              onChange={(event) =>
+                setCreateForm((current) => ({ ...current, roleId: event.target.value }))
+              }
+            >
+              <option value="">No role yet</option>
+              {selectableRoles.map((roleItem) => (
+                <option key={roleItem.id} value={roleItem.id}>
+                  {roleLabel(roleItem.name)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
       </Dialog>
 
       <Dialog
@@ -477,7 +535,7 @@ export default function UsersPage() {
                 autoFocus
               />
             </Field>
-            <Field label="Phone" htmlFor="manage-phone" hint="Leave blank to keep the current number.">
+            <Field label="Contact no" htmlFor="manage-phone" hint="Leave blank to keep the current number.">
               <Input
                 id="manage-phone"
                 value={editForm.phone}
@@ -528,7 +586,13 @@ export default function UsersPage() {
               {manage.roles.map((userRole) => (
                 <div className="row between panel" key={userRole.id}>
                   <span className="row g8">
-                    <Badge tone={userRole.name === "SUPER_ADMIN" ? "brand" : "neutral"}>
+                    <Badge
+                      tone={
+                        userRole.name === "SUPER_ADMIN" || userRole.name === "ADMIN"
+                          ? "brand"
+                          : "neutral"
+                      }
+                    >
                       {roleLabel(userRole.name)}
                     </Badge>
                     {userRole.departmentId ? (
@@ -551,10 +615,46 @@ export default function UsersPage() {
           ) : (
             <p className="t-cap muted">No role assigned.</p>
           )}
-          {can("user:assign_role") ? (
+          {canAssignRoles && unassignedRoles.length ? (
+            <div className="row g8 mt8 wrap">
+              <Select
+                aria-label="Role to grant"
+                style={{ flex: 1, minWidth: 180 }}
+                value={grantRoleId}
+                onChange={(event) => setGrantRoleId(event.target.value)}
+              >
+                <option value="">Grant a role…</option>
+                {unassignedRoles.map((roleItem) => (
+                  <option key={roleItem.id} value={roleItem.id}>
+                    {roleLabel(roleItem.name)}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                size="s"
+                variant="secondary"
+                disabled={!grantRoleId}
+                loading={grant.isPending}
+                onClick={() =>
+                  grant.mutate({
+                    userId: manage.id,
+                    roleId: grantRoleId,
+                  })
+                }
+              >
+                <Icon name="plus" size={13} />
+                Grant
+              </Button>
+            </div>
+          ) : null}
+          {canAssignRoles && roleCatalog.error ? (
+            <p className="help" style={{ marginTop: 8, color: "var(--bad-ink)" }}>
+              {describeError(roleCatalog.error)}
+            </p>
+          ) : null}
+          {canAssignRoles && !manage?.department?.id ? (
             <p className="help" style={{ marginTop: 8 }}>
-              Granting a role needs a role catalog endpoint; this API exposes only role IDs per
-              user, so new grants are not offered here.
+              Department-scoped roles (HOD, Faculty) need the user to belong to a department first.
             </p>
           ) : null}
         </div>

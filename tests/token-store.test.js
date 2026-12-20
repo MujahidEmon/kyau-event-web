@@ -68,4 +68,21 @@ describe("tokenStore", () => {
     expect(tokenStore.getRefreshToken()).toBeNull();
     expect(tokenStore.hasSession()).toBe(false);
   });
+
+  it("ignores a rotation that resolves after sign-out starts", () => {
+    tokenStore.setTokens({ accessToken: "access-1", refreshToken: "refresh-1" });
+    const epoch = tokenStore.getEpoch();
+    const { refreshToken } = tokenStore.beginLogout();
+    expect(refreshToken).toBe("refresh-1");
+    expect(tokenStore.getRefreshToken()).toBeNull();
+
+    const applied = tokenStore.applyRotation(
+      "refresh-1",
+      { accessToken: "access-2", refreshToken: "refresh-2" },
+      epoch,
+    );
+    expect(applied).toBe(false);
+    expect(tokenStore.getRefreshToken()).toBeNull();
+    expect(tokenStore.getAccessToken()).toBe("access-1");
+  });
 });

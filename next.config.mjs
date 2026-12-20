@@ -16,6 +16,19 @@ try {
   );
 }
 
+const apiOrigins = [apiOrigin];
+const fallbackApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL_FALLBACK;
+if (fallbackApiBaseUrl && fallbackApiBaseUrl.trim()) {
+  try {
+    const fallbackOrigin = new URL(fallbackApiBaseUrl).origin;
+    if (!apiOrigins.includes(fallbackOrigin)) apiOrigins.push(fallbackOrigin);
+  } catch {
+    throw new Error(
+      `[kyau-event-web] NEXT_PUBLIC_API_BASE_URL_FALLBACK is not a valid absolute URL: ${fallbackApiBaseUrl}`,
+    );
+  }
+}
+
 const isProduction = process.env.NODE_ENV === "production";
 
 const scriptSrc = isProduction
@@ -23,14 +36,14 @@ const scriptSrc = isProduction
   : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
 
 const connectSrc = isProduction
-  ? `connect-src 'self' ${apiOrigin}`
-  : `connect-src 'self' ${apiOrigin} ws://localhost:* http://localhost:*`;
+  ? `connect-src 'self' ${apiOrigins.join(" ")}`
+  : `connect-src 'self' ${apiOrigins.join(" ")} ws://localhost:* http://localhost:*`;
 
 const csp = [
   "default-src 'self'",
   scriptSrc,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://*.cloudinary.com",
   "font-src 'self' data:",
   connectSrc,
   "object-src 'none'",
@@ -63,6 +76,13 @@ const nextConfig = {
   // The floating tab bar owns the bottom edge; the dev indicator would sit on
   // top of the Home tab.
   devIndicators: false,
+  async redirects() {
+    return [
+      { source: "/", destination: "/login", permanent: false },
+      { source: "/discover", destination: "/dashboard", permanent: false },
+      { source: "/discover/:path*", destination: "/dashboard", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

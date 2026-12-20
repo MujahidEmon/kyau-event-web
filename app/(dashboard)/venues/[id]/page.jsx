@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icons";
 import { SkeletonText } from "@/components/ui/skeleton";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
@@ -21,6 +22,18 @@ import { formatDateTime, formatNumber } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
 export default function VenueDetailPage() {
+  return (
+    <PermissionGate
+      any={["venue:manage"]}
+      title="Venue management is not available to you"
+      description="Only a Super Admin can manage the venue catalogue."
+    >
+      <VenueDetailContent />
+    </PermissionGate>
+  );
+}
+
+function VenueDetailContent() {
   const params = useParams();
   const venueId = params?.id;
   const router = useRouter();
@@ -44,12 +57,12 @@ export default function VenueDetailPage() {
   const remove = useMutation({
     mutationFn: () => deleteVenue(venueId),
     onSuccess: () => {
-      toast.ok("Venue deactivated");
+      toast.ok("Venue removed");
       queryClient.invalidateQueries({ queryKey: ["venues"] });
       router.push("/venues");
     },
     onError: (error) => {
-      toast.error("Could not deactivate", describeError(error));
+      toast.error("Could not remove venue", describeError(error));
       setConfirmingDelete(false);
     },
   });
@@ -99,7 +112,7 @@ export default function VenueDetailPage() {
                 disabled={venue?.status === "INACTIVE"}
               >
                 <Icon name="trash" size={15} />
-                Deactivate
+                Remove venue
               </Button>
             ) : null}
           </>
@@ -115,8 +128,8 @@ export default function VenueDetailPage() {
       <Card className="flush">
         <div className="card-h" style={{ padding: "16px 16px 0", marginBottom: 12 }}>
           <div>
-            <div className="t-card">Upcoming approved bookings</div>
-            <div className="sub">Only approved allocations hold the room.</div>
+            <div className="t-card">Upcoming bookings</div>
+            <div className="sub">Rooms are booked automatically when an event is approved.</div>
           </div>
         </div>
         {scheduleQuery.isPending ? (
@@ -164,7 +177,7 @@ export default function VenueDetailPage() {
           <EmptyState
             icon="calendar"
             title="No upcoming bookings"
-            description="Approved bookings will appear here."
+            description="Approved events that select this room appear here automatically."
           />
         )}
       </Card>
@@ -172,9 +185,9 @@ export default function VenueDetailPage() {
       <ConfirmDialog
         open={confirmingDelete}
         onClose={() => setConfirmingDelete(false)}
-        title="Deactivate this venue?"
-        description="The room stays on record but cannot be booked. A venue with upcoming approved bookings is refused with a 409."
-        confirmLabel="Deactivate"
+        title="Remove this venue?"
+        description="The room is deactivated and removed from event selection. A venue with upcoming event bookings is refused with a 409."
+        confirmLabel="Remove"
         tone="danger"
         loading={remove.isPending}
         onConfirm={() => remove.mutate()}

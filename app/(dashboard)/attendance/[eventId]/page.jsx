@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
 import { PageHeader } from "@/components/layout/page-header";
-import { StatusBadge } from "@/components/ui/badge";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
@@ -18,11 +18,16 @@ import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { correctAttendance, listAttendance, manualCheckIn } from "@/lib/api/attendance";
+import {
+  correctAttendance,
+  listAttendance,
+  lookupAttendanceParticipants,
+  manualCheckIn,
+} from "@/lib/api/attendance";
 import { getEvent } from "@/lib/api/events";
 import { usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
-import { formatDateTime, formatEnum } from "@/lib/format";
+import { formatDateTime, formatEnum, fromDateTimeInput } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
 const PAGE_SIZE = 20;
@@ -42,7 +47,7 @@ export default function EventAttendancePage() {
 function EventAttendanceContent() {
   const params = useParams();
   const eventId = params?.eventId;
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -51,14 +56,35 @@ function EventAttendanceContent() {
   const debouncedSearch = useDebouncedValue(search);
   const [method, setMethod] = useState("");
   const [correcting, setCorrecting] = useState(null);
-  const [correction, setCorrection] = useState({ correctionType: "UNDO", reason: "" });
+  const [correction, setCorrection] = useState({
+    correctionType: "UNDO",
+    reason: "",
+    method: "",
+    checkedInAt: "",
+  });
   const [manual, setManual] = useState({ registrationId: "", reason: "" });
+  const [manualQuery, setManualQuery] = useState("");
+  const debouncedManualQuery = useDebouncedValue(manualQuery, 250);
   const [manualOpen, setManualOpen] = useState(false);
 
   const eventQuery = useAuthedQuery({
     queryKey: queryKeys.event(eventId),
     queryFn: () => getEvent(eventId),
     enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId;
+  const canManual = canForEvent("attendance:manual_checkin", eventId, departmentId);
+  const canCorrect = canForEvent("attendance:correct", eventId, departmentId);
+
+  const manualLookup = useAuthedQuery({
+    queryKey: ["attendance-lookup", eventId, debouncedManualQuery],
+    queryFn: () =>
+      lookupAttendanceParticipants(eventId, {
+        ...(debouncedManualQuery.trim() ? { q: debouncedManualQuery.trim() } : {}),
+        limit: 20,
+      }),
+    enabled: manualOpen && Boolean(eventId),
+    retry: false,
   });
 
   const filters = { page, limit: PAGE_SIZE, q: debouncedSearch, method };
@@ -79,11 +105,19 @@ function EventAttendanceContent() {
       correctAttendance(correcting.id, {
         correctionType: correction.correctionType,
         reason: correction.reason.trim(),
+        ...(correction.correctionType === "EDIT"
+          ? {
+              ...(correction.method ? { method: correction.method } : {}),
+              ...(correction.checkedInAt
+                ? { checkedInAt: fromDateTimeInput(correction.checkedInAt) }
+                : {}),
+            }
+          : {}),
       }),
     onSuccess: () => {
       toast.ok("Attendance corrected");
       setCorrecting(null);
-      setCorrection({ correctionType: "UNDO", reason: "" });
+      setCorrection({ correctionType: "UNDO", reason: "", method: "", checkedInAt: "" });
       invalidate();
     },
     onError: (mutationError) => toast.error("Could not correct", describeError(mutationError)),
@@ -99,7 +133,9 @@ function EventAttendanceContent() {
       toast.ok("Participant checked in");
       setManualOpen(false);
       setManual({ registrationId: "", reason: "" });
+      setManualQuery("");
       invalidate();
+      queryClient.invalidateQueries({ queryKey: ["attendance-lookup", eventId] });
     },
     onError: (mutationError) => toast.error("Check-in failed", describeError(mutationError)),
   });
@@ -111,9 +147,10 @@ function EventAttendanceContent() {
       render: (row) => (
         <div>
           <div className="t-sm strong">
-            {row.registration?.user?.fullName ?? row.registrationId?.slice(0, 8)}
+            {row.registration?.user?.fullName ??
+              (row.registration?.id || row.registrationId ? "Names hidden" : "Participant")}
           </div>
-          <div className="sub mono">{row.registrationId}</div>
+          <div className="sub mono">{row.registration?.id ?? row.registrationId ?? "—"}</div>
         </div>
       ),
     },
@@ -127,20 +164,20 @@ function EventAttendanceContent() {
     {
       key: "status",
       label: "State",
-      render: (row) => <StatusBadge status={row.isValid === false ? "REVOKED" : "VERIFIED"} />,
+      render: () => <Badge tone="ok">Checked in</Badge>,
     },
     {
       key: "actions",
       label: "",
       className: "act",
       render: (row) =>
-        can("attendance:correct") ? (
+        canCorrect ? (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
               setCorrecting(row);
-              setCorrection({ correctionType: "UNDO", reason: "" });
+              setCorrection({ correctionType: "UNDO", reason: "", method: "", checkedInAt: "" });
             }}
           >
             Correct
@@ -155,7 +192,7 @@ function EventAttendanceContent() {
         title={eventQuery.data ? `Attendance · ${eventQuery.data.title}` : "Attendance"}
         description="Check-in is atomic and event-scoped. Corrections are appended, never overwritten."
         actions={
-          can("attendance:manual_checkin") ? (
+          canManual ? (
             <Button onClick={() => setManualOpen(true)}>
               <Icon name="check" size={15} />
               Manual check-in
@@ -163,6 +200,15 @@ function EventAttendanceContent() {
           ) : null
         }
       />
+
+      {data?.meta?.namesIncluded === false ? (
+        <div className="banner info" style={{ marginBottom: 12 }}>
+          <Icon name="info" size={15} />
+          <span>
+            Participant names are hidden for your role; registration ids are shown instead.
+          </span>
+        </div>
+      ) : null}
 
       {eventQuery.error ? (
         <div className="banner bad" role="alert" style={{ marginBottom: 12 }}>
@@ -238,7 +284,12 @@ function EventAttendanceContent() {
             </Button>
             <Button
               loading={applyCorrection.isPending}
-              disabled={correction.reason.trim().length < 3}
+              disabled={
+                correction.reason.trim().length < 5 ||
+                (correction.correctionType === "EDIT" &&
+                  !correction.method &&
+                  !correction.checkedInAt)
+              }
               onClick={() => applyCorrection.mutate()}
             >
               Apply correction
@@ -251,14 +302,56 @@ function EventAttendanceContent() {
             id="correction-type"
             value={correction.correctionType}
             onChange={(changeEvent) =>
-              setCorrection((current) => ({ ...current, correctionType: changeEvent.target.value }))
+              setCorrection((current) => ({
+                ...current,
+                correctionType: changeEvent.target.value,
+                method: "",
+                checkedInAt: "",
+              }))
             }
           >
             <option value="UNDO">Undo check-in</option>
-            <option value="REINSTATE">Reinstate check-in</option>
             <option value="EDIT">Edit record</option>
           </Select>
         </Field>
+        {correction.correctionType === "EDIT" ? (
+          <div className="grid g-2">
+            <Field
+              label="New method"
+              htmlFor="correction-method"
+              hint="Leave blank to keep the current method."
+            >
+              <Select
+                id="correction-method"
+                value={correction.method}
+                onChange={(changeEvent) =>
+                  setCorrection((current) => ({ ...current, method: changeEvent.target.value }))
+                }
+              >
+                <option value="">Keep current</option>
+                <option value="QR">QR</option>
+                <option value="MANUAL">Manual</option>
+              </Select>
+            </Field>
+            <Field
+              label="New check-in time"
+              htmlFor="correction-checked-in-at"
+              hint="Leave blank to keep the current time."
+            >
+              <Input
+                id="correction-checked-in-at"
+                type="datetime-local"
+                value={correction.checkedInAt}
+                onChange={(changeEvent) =>
+                  setCorrection((current) => ({
+                    ...current,
+                    checkedInAt: changeEvent.target.value,
+                  }))
+                }
+              />
+            </Field>
+          </div>
+        ) : null}
         <Field label="Reason" htmlFor="correction-reason" required hint="5–300 characters.">
           <Textarea
             id="correction-reason"
@@ -274,12 +367,22 @@ function EventAttendanceContent() {
 
       <Dialog
         open={manualOpen}
-        onClose={() => setManualOpen(false)}
+        onClose={() => {
+          setManualOpen(false);
+          setManualQuery("");
+        }}
         title="Manual check-in"
-        description="For SCANNER or ORGANIZER assignments only. The reason is audited."
+        description="Search for the participant by name or student ID, or paste a registration id. The reason is audited."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setManualOpen(false)} disabled={runManual.isPending}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setManualOpen(false);
+                setManualQuery("");
+              }}
+              disabled={runManual.isPending}
+            >
               Cancel
             </Button>
             <Button
@@ -293,9 +396,60 @@ function EventAttendanceContent() {
         }
       >
         <Field
+          label="Find participant"
+          htmlFor="manual-search"
+          hint="Search by name or student ID."
+        >
+          <Input
+            id="manual-search"
+            value={manualQuery}
+            onChange={(changeEvent) => setManualQuery(changeEvent.target.value)}
+            placeholder="Start typing a name or student ID"
+            autoComplete="off"
+          />
+        </Field>
+        {manualLookup.error ? (
+          <div className="banner bad" role="alert" style={{ marginBottom: 10 }}>
+            <Icon name="alert" size={15} />
+            <span>{describeError(manualLookup.error)}</span>
+          </div>
+        ) : manualLookup.isPending ? (
+          <p className="t-cap muted">Searching…</p>
+        ) : (manualLookup.data ?? []).length ? (
+          <div className="col g2" style={{ maxHeight: 180, overflowY: "auto", marginBottom: 12 }}>
+            {(manualLookup.data ?? []).map((participant) => (
+              <button
+                key={participant.registrationId}
+                type="button"
+                className={`qrow ${manual.registrationId === participant.registrationId ? "pick" : ""}`.trim()}
+                onClick={() =>
+                  setManual((current) => ({
+                    ...current,
+                    registrationId: participant.registrationId,
+                  }))
+                }
+              >
+                <span className="grow" style={{ minWidth: 0, textAlign: "left" }}>
+                  <span className="t-sm strong" style={{ display: "block" }}>
+                    {participant.participantName ?? "Participant"}
+                  </span>
+                  <span className="t-cap muted">
+                    {participant.studentId ?? participant.registrationId}
+                    {participant.checkedIn ? " · already checked in" : ""}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="t-cap muted" style={{ marginBottom: 12 }}>
+            No matching live registrations.
+          </p>
+        )}
+        <Field
           label="Registration ID"
           htmlFor="manual-registration"
-          hint="Copy the registration id from the registrations tab."
+          hint="Select a search result above or paste a registration id."
           required
         >
           <Input
@@ -306,7 +460,6 @@ function EventAttendanceContent() {
             }
             className="mono"
             placeholder="00000000-0000-0000-0000-000000000000"
-            autoFocus
           />
         </Field>
         <Field label="Reason" htmlFor="manual-reason" required hint="5–300 characters.">

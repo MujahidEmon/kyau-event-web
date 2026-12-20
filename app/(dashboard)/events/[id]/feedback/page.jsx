@@ -13,8 +13,9 @@ import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { getEvent } from "@/lib/api/events";
 import { getFeedbackForm, getFeedbackSummary, putFeedbackForm } from "@/lib/api/feedback";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { formatNumber, formatTitle } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
@@ -37,9 +38,19 @@ function toDraft(form) {
 export default function EventFeedbackPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canReadSummary = canForEvent("feedback:read_summary", eventId, departmentId);
+  const canEdit = canForEvent("event:update", eventId, departmentId);
 
   const formQuery = useAuthedQuery({
     queryKey: queryKeys.feedbackForm(eventId),
@@ -51,11 +62,11 @@ export default function EventFeedbackPage() {
   const summary = useAuthedQuery({
     queryKey: queryKeys.feedbackSummary(eventId),
     queryFn: () => getFeedbackSummary(eventId),
-    enabled: Boolean(eventId) && can("feedback:read_summary"),
+    enabled: Boolean(eventId) && canReadSummary,
     retry: false,
   });
 
-  const readOnly = !can("event:update");
+  const readOnly = !canEdit;
 
   return (
     <>
@@ -77,7 +88,7 @@ export default function EventFeedbackPage() {
           </div>
           {formQuery.isPending ? (
             <SkeletonText lines={5} />
-          ) : formQuery.error && formQuery.error.status !== 404 ? (
+          ) : formQuery.error ? (
             <ErrorState error={formQuery.error} onRetry={() => formQuery.refetch()} />
           ) : (
             <FeedbackBuilder
@@ -101,7 +112,7 @@ export default function EventFeedbackPage() {
               <div className="sub">Aggregates only; no participant identities.</div>
             </div>
           </div>
-          {!can("feedback:read_summary") ? (
+          {!canReadSummary ? (
             <EmptyState
               icon="shield"
               title="Not available to you"
@@ -109,34 +120,53 @@ export default function EventFeedbackPage() {
             />
           ) : summary.isPending ? (
             <SkeletonText lines={4} />
-          ) : summary.error?.status === 404 ? (
-            <EmptyState
-              icon="feedback"
-              title="No summary yet"
-              description="Enable the form and collect submissions first."
-            />
           ) : summary.error ? (
             <ErrorState error={summary.error} onRetry={() => summary.refetch()} />
+          ) : !summary.data || Number(summary.data.submissions ?? 0) === 0 ? (
+            <EmptyState
+              icon="feedback"
+              title="No feedback yet"
+              description="Enable the form and collect submissions first."
+            />
           ) : (
-            <div className="col g2">
-              {Object.entries(summary.data ?? {}).map(([key, value]) =>
-                value === null || ["string", "number", "boolean"].includes(typeof value) ? (
-                  <div className="kv" key={key}>
-                    <span className="k">{formatTitle(key)}</span>
-                    <span className="v">
-                      {typeof value === "number" ? formatNumber(value) : String(value)}
-                    </span>
+            <div className="col g3">
+              <div className="kv">
+                <span className="k">Submissions</span>
+                <span className="v">{formatNumber(summary.data.submissions)}</span>
+              </div>
+              {(summary.data.questions ?? []).map((question) => (
+                <div className="panel col g4" key={question.id ?? question.label}>
+                  <div className="t-sm strong">{question.label}</div>
+                  <div className="t-cap muted">
+                    {formatTitle(question.questionType)} ·{" "}
+                    {formatNumber(question.responses ?? 0)} responses
                   </div>
-                ) : Array.isArray(value) ? (
-                  <div className="kv" key={key}>
-                    <span className="k">{formatTitle(key)}</span>
-                    <span className="v">
-                      {formatNumber(value.length)} recorded
-                      <span className="t-cap muted"> · counts only</span>
-                    </span>
-                  </div>
-                ) : null,
-              )}
+                  {question.average !== undefined && question.average !== null ? (
+                    <div className="kv">
+                      <span className="k">Average</span>
+                      <span className="v">{question.average}</span>
+                    </div>
+                  ) : null}
+                  {question.distribution ? (
+                    <div className="row g6 wrap">
+                      {Object.entries(question.distribution).map(([rating, count]) => (
+                        <span className="tag" key={rating}>
+                          {rating}★ · {formatNumber(count)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {question.counts ? (
+                    <div className="row g6 wrap">
+                      {Object.entries(question.counts).map(([option, count]) => (
+                        <span className="tag" key={option}>
+                          {option} · {formatNumber(count)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
             </div>
           )}
         </Card>

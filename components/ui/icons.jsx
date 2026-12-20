@@ -105,13 +105,17 @@ export function Icon({ name = "info", size = 17, className = "" }) {
  * the splash loader.
  */
 export function Crest({ size = 24, transparent = false }) {
+  // Request a higher-resolution source than the CSS display size so the mark
+  // stays sharp when the container scales it up (the login emblem renders the
+  // logo much larger than the nominal size).
+  const sourceSize = Math.max(size * 3, 64);
   return (
     <Image
       src={transparent ? "/kyau-event-transparent.png" : "/kyau-event.png"}
       alt=""
       aria-hidden="true"
-      width={size}
-      height={size}
+      width={sourceSize}
+      height={sourceSize}
       className="crest-logo"
       draggable={false}
     />

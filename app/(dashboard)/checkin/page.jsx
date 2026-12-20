@@ -79,7 +79,7 @@ function CheckinPageContent() {
       return;
     }
     if (!trimmed) return;
-    if (scanLockRef.current && trimmed === lastTokenRef.current) return;
+    if (scanLockRef.current) return;
     scanLockRef.current = true;
     lastTokenRef.current = trimmed;
     setToken(trimmed);
@@ -87,6 +87,7 @@ function CheckinPageContent() {
       onSettled: () => {
         window.setTimeout(() => {
           scanLockRef.current = false;
+          lastTokenRef.current = "";
         }, 1200);
       },
     });
@@ -113,10 +114,8 @@ function CheckinPageContent() {
           if (scanLockRef.current) return;
           scanLockRef.current = true;
           stopScan().then(() => {
+            scanLockRef.current = false;
             runCheckIn(decodedText);
-            window.setTimeout(() => {
-              scanLockRef.current = false;
-            }, 1200);
           });
         },
         undefined,
@@ -174,7 +173,8 @@ function CheckinPageContent() {
                 setCameraError(null);
               }}
               label="Event"
-              hint="Staff must be assigned to the event to check participants in."
+              hint="Only events assigned to you with check-in access are listed."
+              anyPermissions={["attendance:checkin"]}
             />
 
             <div
@@ -308,7 +308,8 @@ function CheckinPageContent() {
                 <div className="kv">
                   <span className="k">Participant</span>
                   <span className="v">
-                    {result.participant?.fullName ??
+                    {result.participantName ??
+                      result.participant?.fullName ??
                       result.registration?.user?.fullName ??
                       "Participant"}
                   </span>
@@ -368,9 +369,9 @@ function CheckinPageContent() {
 export default function CheckinPage() {
   return (
     <PermissionGate
-      any={["attendance:checkin", "attendance:manual_checkin"]}
+      any={["attendance:checkin"]}
       title="Check-in is not available to you"
-      description="Only staff assigned to an event can check participants in. Ask the event organizer to assign you as a scanner."
+      description="QR check-in needs attendance:checkin on an assigned event. Manual check-in is on the event attendance page."
     >
       <CheckinPageContent />
     </PermissionGate>

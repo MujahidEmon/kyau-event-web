@@ -22,7 +22,8 @@ import {
   getTour,
   putTour,
 } from "@/lib/api/tours";
-import { usePermissions } from "@/lib/auth-context";
+import { getEvent } from "@/lib/api/events";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError, isNotFound, toApiError } from "@/lib/errors";
 import { formatDateTime, fromDateTimeInput } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
@@ -40,10 +41,18 @@ const EMPTY_GROUP = { name: "", capacity: "", vehicleInfo: "" };
 export default function EventTourPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const canEdit = can("event:update");
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canEdit = canForEvent("event:update", eventId, departmentId);
 
   const [stopOpen, setStopOpen] = useState(false);
   const [stop, setStop] = useState(EMPTY_STOP);
@@ -386,8 +395,8 @@ function TourDetailsForm({ tour, eventId, canEdit, creating, onSaved }) {
   const [form, setForm] = useState({
     destination: tour?.destination ?? "",
     consentRequired: Boolean(tour?.consentRequired),
-    supervisorName: tour?.supervisorName ?? "",
-    supervisorContact: tour?.supervisorContact ?? "",
+    supervisorName: tour?.supervisor?.name ?? tour?.supervisorName ?? "",
+    supervisorContact: tour?.supervisor?.contact ?? tour?.supervisorContact ?? "",
   });
   const [error, setError] = useState(null);
 

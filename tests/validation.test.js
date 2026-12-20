@@ -58,12 +58,39 @@ describe("resetPasswordSchema", () => {
 
 describe("profileSchema", () => {
   it("accepts an empty or valid phone", () => {
-    expect(profileSchema.safeParse({ fullName: "Example Student", phone: "" }).success).toBe(true);
-    expect(profileSchema.safeParse({ fullName: "Example Student", phone: "+880 1712-345678" }).success).toBe(true);
+    expect(
+      profileSchema.safeParse({
+        fullName: "Example Student",
+        email: "student@kyau.edu.bd",
+        phone: "",
+      }).success,
+    ).toBe(true);
+    expect(
+      profileSchema.safeParse({
+        fullName: "Example Student",
+        email: "student@kyau.edu.bd",
+        phone: "+880 1712-345678",
+      }).success,
+    ).toBe(true);
   });
 
-  it("rejects an over-short name and a malformed phone", () => {
-    expect(profileSchema.safeParse({ fullName: "A", phone: "" }).success).toBe(false);
-    expect(profileSchema.safeParse({ fullName: "Example Student", phone: "abc" }).success).toBe(false);
+  it("rejects an over-short name, missing/invalid email, and malformed phone", () => {
+    expect(
+      profileSchema.safeParse({ fullName: "A", email: "student@kyau.edu.bd", phone: "" }).success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({ fullName: "Example Student", phone: "" }).success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({ fullName: "Example Student", email: "not-an-email", phone: "" })
+        .success,
+    ).toBe(false);
+    expect(
+      profileSchema.safeParse({
+        fullName: "Example Student",
+        email: "student@kyau.edu.bd",
+        phone: "abc",
+      }).success,
+    ).toBe(false);
   });
 });

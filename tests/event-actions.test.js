@@ -88,4 +88,32 @@ describe("eventActions", () => {
     expect(eventActions(event("PUBLISHED"), only("event:update")).registrationWindow).toBe(true);
     expect(eventActions(event("DRAFT"), only("event:update")).registrationWindow).toBe(false);
   });
+
+  it("splits HOD and final approval stages", () => {
+    const hodPending = event("PENDING_HOD_APPROVAL");
+    const hod = eventActions(hodPending, only("event:hod_approve", "event:hod_reject"));
+    expect(hod.hodApprove).toBe(true);
+    expect(hod.hodReject).toBe(true);
+    expect(hod.approve).toBe(false);
+
+    const finalPending = event("PENDING_SUPER_ADMIN_APPROVAL");
+    const final = eventActions(finalPending, only("event:approve", "event:reject"));
+    expect(final.approve).toBe(true);
+    expect(final.reject).toBe(true);
+    expect(final.hodApprove).toBe(false);
+  });
+
+  it("hides approval actions from the event creator", () => {
+    const pending = {
+      status: "PENDING_SUPER_ADMIN_APPROVAL",
+      endAt: "2026-12-01T12:00:00Z",
+      createdById: "creator-1",
+    };
+    const own = eventActions(pending, only("event:approve", "event:reject"), NOW, "creator-1");
+    expect(own.approve).toBe(false);
+    expect(own.reject).toBe(false);
+
+    const other = eventActions(pending, only("event:approve"), NOW, "reviewer-1");
+    expect(other.approve).toBe(true);
+  });
 });

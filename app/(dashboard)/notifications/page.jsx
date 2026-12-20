@@ -1,6 +1,7 @@
 "use client";
 
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -20,10 +21,13 @@ import {
 import { describeError } from "@/lib/errors";
 import { formatRelativeTime } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
+import { usePermissions } from "@/lib/auth-context";
 
 export default function NotificationsPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { canAny } = usePermissions();
+  const canOpenManagedEvent = canAny(["event:read_dept", "event:read_any", "event:read_assigned"]);
   const [filter, setFilter] = useState("");
 
   const filters = { limit: 50, read: filter === "" ? undefined : filter };
@@ -94,36 +98,50 @@ export default function NotificationsPage() {
           <ErrorState error={error} onRetry={() => refetch()} />
         ) : data?.items?.length ? (
           <div className="col">
-            {data.items.map((notification) => (
-              <div className="li" key={notification.id}>
-                <span className={`li-ic ${notification.read ? "" : "act"}`}>
-                  <Icon name="bell" size={15} />
-                </span>
-                <div className="grow" style={{ minWidth: 0 }}>
-                  <div className="row between g8 wrap">
-                    <span className="t-sm strong">{notification.title}</span>
-                    <span className="t-cap muted">
-                      {formatRelativeTime(notification.createdAt)}
-                    </span>
+            {data.items.map((notification) => {
+              const unread = !notification.readAt;
+              const eventId = notification.data?.eventId;
+              return (
+                <div className="li" key={notification.id}>
+                  <span className={`li-ic ${unread ? "act" : ""}`.trim()}>
+                    <Icon name="bell" size={15} />
+                  </span>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="row between g8 wrap">
+                      <span className="t-sm strong">{notification.title}</span>
+                      <span className="t-cap muted">
+                        {formatRelativeTime(notification.createdAt)}
+                      </span>
+                    </div>
+                    <p className="t-cap muted">{notification.message ?? notification.body ?? ""}</p>
+                    <div className="row g6 wrap" style={{ marginTop: 4 }}>
+                      {notification.type ? (
+                        <span className="tag">{notification.type}</span>
+                      ) : null}
+                      {eventId ? (
+                        <Link
+                          className="t-cap strong"
+                          href={
+                            canOpenManagedEvent ? `/events/${eventId}` : "/my-roles"
+                          }
+                        >
+                          {canOpenManagedEvent ? "Open event →" : "View my roles →"}
+                        </Link>
+                      ) : null}
+                    </div>
                   </div>
-                  <p className="t-cap muted">{notification.message ?? notification.body ?? ""}</p>
-                  {notification.type ? (
-                    <span className="tag" style={{ marginTop: 4 }}>
-                      {notification.type}
-                    </span>
+                  {unread ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => readOne.mutate(notification.id)}
+                    >
+                      Mark read
+                    </Button>
                   ) : null}
                 </div>
-                {!notification.read ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => readOne.mutate(notification.id)}
-                  >
-                    Mark read
-                  </Button>
-                ) : null}
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <EmptyState

@@ -17,11 +17,12 @@ describe("flattenReport", () => {
     expect(rows[3].value).toMatch(/BDT.*500/);
   });
 
-  it("renders arrays as counts and booleans as yes/no", () => {
+  it("expands arrays into indexed rows and booleans as yes/no", () => {
     const rows = flattenReport({ departments: [{ id: "1" }, { id: "2" }], scope: true, empty: null });
 
     expect(rows).toEqual([
-      { path: ["departments"], value: "2 entries" },
+      { path: ["departments", "1", "id"], value: "1" },
+      { path: ["departments", "2", "id"], value: "2" },
       { path: ["scope"], value: "Yes" },
       { path: ["empty"], value: "—" },
     ]);

@@ -55,15 +55,25 @@ Every screen in `docs/WEB-BUILD-PLAN.md` is implemented against the live API.
 - Built: `lib/` (axios client with single-flight refresh and token rotation
   guard, token store, auth context, permission mirror, formatters, query keys,
   error mapper), one API module per domain, shared UI (toast, dialog, data table,
-  segmented filters, themed select, pagination), the authenticated shell, the public landing
-  (`/`), `/login`, `/reset-password`, `/profile`, and the screens listed in the
-  README. Event tabs include the registration form builder, venues/allocations
-  and tours.
-- Participant surface: `/discover` (public event grid, search, category and date
-  scope, load-more) and `/discover/[id]` (public detail + registration with
-  dynamic form fields, file uploads, and signed-out return-to-login). Sign-in
-  lands on `/discover`; `?next=` returns to the requested page. The same routes
-  serve staff; `My registrations` is the participant record.
+  segmented filters, themed select, pagination), the authenticated shell,
+  `/login`, `/reset-password`, `/profile`, and the screens listed in the README.
+  Event tabs include the registration form builder, committees, certificates,
+  feedback, reports and tours.
+- The web console is **admin-focused**. `/` redirects to `/login` (config
+  redirect; no public landing page), and sign-in lands directly on `/dashboard`
+  for every account. `?next=` still returns to a requested same-origin page.
+- The participant-facing experience lives on `/dashboard`. `/discover` and
+  `/discover/[id]` are removed and redirect to `/dashboard`; the old public
+  discover board was deleted. A participant login lands on `/dashboard`, which
+  is event-focused: it lists published events open to the account, opens the
+  event's dynamic registration form, shows the caller's active registrations,
+  and keeps any assigned event roles as a secondary section. Active
+  registrations link to `/registrations/[id]`; there is no standalone
+  "My registrations" route.
+- Index routes for `/registrations`, `/payments`, `/attendance`, `/feedback` and
+  `/certificates` are staff event pickers; the review/management screens remain
+  event-scoped (`/events/{id}/...`, `/attendance/{eventId}`). `/registrations`
+  is gated on `registration:read_dept` or `registration:read_assigned`.
 - Production hardening: build-time env gate in `next.config.mjs`, CSP/security
   headers, error boundaries, 403/404 denied states, metadata/robots/sitemap,
   Vitest suites, and a postbuild guard that keeps seeded passwords out of the
@@ -73,11 +83,8 @@ Every screen in `docs/WEB-BUILD-PLAN.md` is implemented against the live API.
   overview mirror the prototype. Light theme is the default.
 - Development accounts are listed on `/login` in dev builds only and created by
   `kyau-event-backend/scripts/seed-dev-users.mjs`.
-- **Index routes exist for `/payments` and `/attendance`** because the review and
-  attendance screens are event-scoped. Attendance lives at `/attendance/[eventId]`,
-  not under `/events/[id]`.
-- The public landing is `app/page.js` at `/`. The overview cannot also live at `/`
-  (route groups do not change URLs), so it is at `/dashboard`.
+- Attendance lives at `/attendance/[eventId]`, not under `/events/[id]`.
+- The overview is at `/dashboard`; `/` is a redirect to `/login`.
 - `app/(dashboard)/layout.jsx` always renders `{children}` inside `<Suspense>` and
   gates with an overlay: Next.js 16 Cache Components fails validation when a
   layout drops the subtree, and navigation hooks need a boundary on dynamic

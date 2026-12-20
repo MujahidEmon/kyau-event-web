@@ -40,6 +40,9 @@ export function Dialog({ open, onClose, title, description, children, footer, wi
 
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
+        // An open Select/combobox handles Escape itself (and calls
+        // preventDefault) so closing the menu does not close the dialog.
+        if (event.defaultPrevented) return;
         closeRef.current?.();
         return;
       }

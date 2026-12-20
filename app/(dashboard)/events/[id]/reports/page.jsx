@@ -15,6 +15,7 @@ import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { exportParticipants, getEventReport, listParticipants } from "@/lib/api/reports";
+import { getEvent } from "@/lib/api/events";
 import { useAuth, usePermissions } from "@/lib/auth-context";
 import { saveBlob } from "@/lib/download";
 import { describeError } from "@/lib/errors";
@@ -29,11 +30,18 @@ function ScalarList({ data }) {
     <div className="col g1">
       {entries.map(([key, value]) => {
         if (value === null || ["string", "number", "boolean"].includes(typeof value)) {
+          const isMoneyKey = /amount|total|revenue|fee|price/i.test(key);
+          const numeric =
+            typeof value === "number"
+              ? value
+              : typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))
+                ? Number(value)
+                : null;
           const display =
-            typeof value === "number" && /amount|total|revenue/i.test(key)
-              ? formatMoney(value)
-              : typeof value === "number"
-                ? formatNumber(value)
+            isMoneyKey && numeric !== null
+              ? formatMoney(numeric)
+              : numeric !== null
+                ? formatNumber(numeric)
                 : value === null
                   ? "—"
                   : String(value);
@@ -44,7 +52,35 @@ function ScalarList({ data }) {
             </div>
           );
         }
-        if (typeof value === "object" && !Array.isArray(value)) {
+        if (Array.isArray(value)) {
+          if (!value.length) {
+            return (
+              <div className="kv" key={key}>
+                <span className="k">{formatEnum(key)}</span>
+                <span className="v">None</span>
+              </div>
+            );
+          }
+          if (typeof value[0] !== "object" || value[0] === null) {
+            return (
+              <div className="kv" key={key}>
+                <span className="k">{formatEnum(key)}</span>
+                <span className="v">{value.join(", ")}</span>
+              </div>
+            );
+          }
+          return (
+            <div className="col g2" key={key}>
+              <div className="t-cap muted">{formatEnum(key)}</div>
+              {value.map((item, index) => (
+                <div className="panel" key={index}>
+                  <ScalarList data={item} />
+                </div>
+              ))}
+            </div>
+          );
+        }
+        if (typeof value === "object") {
           return Object.entries(value).map(([nestedKey, nestedValue]) => (
             <div className="kv" key={`${key}.${nestedKey}`}>
               <span className="k">
@@ -66,10 +102,18 @@ export default function EventReportsPage() {
   const params = useParams();
   const eventId = params?.id;
   const { me } = useAuth();
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const [status, setStatus] = useState("");
   const [participantsPage, setParticipantsPage] = useState(1);
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canExport = canForEvent("report:export", eventId, departmentId);
 
   const summary = useAuthedQuery({
     queryKey: queryKeys.eventReport(eventId, "summary"),
@@ -139,7 +183,7 @@ export default function EventReportsPage() {
         title="Reports"
         description="All numbers come from the server; nothing is aggregated in the browser."
         actions={
-          can("report:export") ? (
+          canExport ? (
             <Button
               variant="secondary"
               loading={exportCsv.isPending}
@@ -238,10 +282,12 @@ export default function EventReportsPage() {
               }}
             >
               <option value="">All statuses</option>
-              <option value="CONFIRMED">Confirmed</option>
-              <option value="APPROVED">Approved</option>
               <option value="PENDING">Pending</option>
+              <option value="APPROVED">Approved</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="REJECTED">Rejected</option>
               <option value="CANCELLED">Cancelled</option>
+              <option value="WITHDRAWN">Withdrawn</option>
             </Select>
           </div>
         </div>
@@ -251,9 +297,13 @@ export default function EventReportsPage() {
           <DataTable
             columns={columns}
             rows={participants.data?.items}
+            rowKey={(row, index) =>
+              `${row.studentId ?? row.studentName ?? "participant"}-${row.registeredAt ?? index}`
+            }
             loading={participants.isPending}
             meta={participants.data?.meta}
             onPageChange={setParticipantsPage}
+            ariaLabel="Event participants"
             empty={
               <EmptyState
                 icon="registrations"

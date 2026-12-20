@@ -2,7 +2,7 @@
 
 import { Icon } from "./icons";
 
-export function Segmented({ options, value, onChange, className = "", label }) {
+export function Segmented({ options, value, onChange, className = "", label = "Filter options" }) {
   return (
     <div className={`seg ${className}`.trim()} role="group" aria-label={label}>
       {options.map((option) => (

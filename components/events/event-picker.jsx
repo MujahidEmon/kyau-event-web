@@ -1,6 +1,7 @@
 "use client";
 
 import { listManagedEvents } from "@/lib/api/events";
+import { usePermissions } from "@/lib/auth-context";
 import { queryKeys } from "@/lib/query-keys";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { ErrorState } from "@/components/ui/state";
@@ -14,9 +15,16 @@ export function useManagedEvents() {
   });
 }
 
-export function EventPicker({ value, onChange, label = "Event", hint }) {
+export function EventPicker({ value, onChange, label = "Event", hint, anyPermissions }) {
   const { data, isPending, error, refetch } = useManagedEvents();
-  const events = data?.items ?? [];
+  const { canAnyForEvent } = usePermissions();
+  const allEvents = data?.items ?? [];
+  const events =
+    Array.isArray(anyPermissions) && anyPermissions.length
+      ? allEvents.filter((event) =>
+          canAnyForEvent(anyPermissions, event.id, event.departmentId),
+        )
+      : allEvents;
 
   if (isPending) {
     return <div className="skel" style={{ height: 38, width: 320 }} />;

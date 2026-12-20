@@ -119,8 +119,6 @@ export function Select({
   useEffect(() => {
     if (!open) return undefined;
 
-    menuRef.current?.focus();
-
     const onPointerDown = (event) => {
       if (
         menuRef.current?.contains(event.target) ||
@@ -130,8 +128,12 @@ export function Select({
       }
       close();
     };
-    // A fixed menu would drift from its trigger; close instead of misplacing it.
-    const onScroll = () => close({ blur: false });
+    // A fixed menu would drift from its trigger; close instead of misplacing
+    // it — but ignore scrolling inside the menu itself, which is expected.
+    const onScroll = (event) => {
+      if (menuRef.current?.contains(event.target)) return;
+      close({ blur: false });
+    };
 
     document.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("scroll", onScroll, true);
@@ -140,6 +142,12 @@ export function Select({
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, close]);
+
+  useEffect(() => {
+    if (open && menuStyle) {
+      menuRef.current?.focus();
+    }
+  }, [open, menuStyle]);
 
   useEffect(() => {
     if (open) optionRefs.current[active]?.scrollIntoView({ block: "nearest" });
@@ -157,6 +165,20 @@ export function Select({
 
   const onTriggerKeyDown = (event) => {
     if (disabled) return;
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    if (event.key === "Tab" && open) {
+      setOpen(false);
+      return;
+    }
+    if (open) {
+      onMenuKeyDown(event);
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       openMenu();
@@ -188,6 +210,7 @@ export function Select({
         break;
       case "Escape":
         event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
         break;

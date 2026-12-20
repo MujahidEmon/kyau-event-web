@@ -5,7 +5,8 @@ import { motion } from "motion/react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useAuth, usePermissions } from "@/lib/auth-context";
-import { formatTitle, initials } from "@/lib/format";
+import { initials } from "@/lib/format";
+import { isSuperAdminCapability, roleLabel } from "@/lib/roles";
 import { Crest, Icon } from "@/components/ui/icons";
 import { SPRING } from "@/lib/motion";
 import { isActivePath, FOOTER_NAV, NAV_GROUPS, visibleNavItems } from "./nav-items";
@@ -13,7 +14,8 @@ import { isActivePath, FOOTER_NAV, NAV_GROUPS, visibleNavItems } from "./nav-ite
 export function Sidebar({ onNavigate }) {
   const pathname = usePathname();
   const { me, logout } = useAuth();
-  const { canAny } = usePermissions();
+  const { can, canAny } = usePermissions();
+  const superAdmin = isSuperAdminCapability(can);
   const scrollRef = useRef(null);
 
   useEffect(() => {
@@ -31,15 +33,15 @@ export function Sidebar({ onNavigate }) {
     return () => observer.disconnect();
   }, []);
 
-  const roleLabel = me?.department?.name
-    ? me.department.name
-    : me?.roles?.[0]
-      ? formatTitle(me.roles[0].name)
-      : "";
+  const primaryRole = me?.roles?.[0]?.name;
+  const roleLabelText = primaryRole ? roleLabel(primaryRole) : "Signed in";
+  const roleText = me?.department?.code
+    ? `${roleLabelText} · ${me.department.code}`
+    : roleLabelText;
 
   return (
     <aside className="side" id="side">
-      <Link className="brand" href="/discover">
+      <Link className="brand" href="/dashboard">
         <span className="crest">
           <Crest size={23} />
         </span>
@@ -51,7 +53,7 @@ export function Sidebar({ onNavigate }) {
 
       <div className="side-scroll" ref={scrollRef}>
         {NAV_GROUPS.map((group) => {
-          const items = visibleNavItems(group.items, canAny);
+          const items = visibleNavItems(group.items, canAny, { superAdmin });
           if (!items.length) return null;
           return (
             <div key={group.label}>
@@ -116,7 +118,7 @@ export function Sidebar({ onNavigate }) {
           <span className="av">{initials(me?.fullName)}</span>
           <span className="grow">
             <b>{me?.fullName ?? "Signed in"}</b>
-            <span>{roleLabel}</span>
+            <span>{roleText}</span>
           </span>
           <button
             type="button"

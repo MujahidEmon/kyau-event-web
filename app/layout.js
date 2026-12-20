@@ -23,7 +23,7 @@ export const metadata = {
     title: "KYAU Event Management",
     description: DESCRIPTION,
     url: SITE_URL,
-    images: [{ url: "/kyau-event.png", width: 750, height: 750, alt: "KYAU Events" }],
+    images: [{ url: "/kyau-event.png", width: 2048, height: 2048, alt: "KYAU Events" }],
   },
   twitter: {
     card: "summary",

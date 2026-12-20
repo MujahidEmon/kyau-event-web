@@ -15,30 +15,32 @@ export default function ProfilePage() {
     <>
       <PageHeader
         title="Profile"
-        description="Update your own name and phone, or change your password. University IT manages email addresses and roles."
+        description="Update your name, contact no or university email. Student ID, department, status and roles are managed by the university."
       />
 
-      <div className="grid g-2">
+      <div className="grid g-2" style={{ alignItems: "start" }}>
         <Card>
           <CardHeader
             title="Your details"
-            description="Only name and phone can be changed from here."
+            description="Name, contact no and university email can be updated here."
           />
           <ProfileForm key={me?.id ?? "pending"} me={me} />
         </Card>
 
-        <div className="col g14">
+        <div className="col g16">
           <Card>
-            <CardHeader title="Account" description="Issued by the university." />
+            <CardHeader title="Account" description="Issued and managed by the university." />
             <div className="col g1">
-              <div className="kv">
-                <span className="k">Email</span>
-                <span className="v">{me?.email ?? "—"}</span>
-              </div>
               {me?.studentId ? (
                 <div className="kv">
                   <span className="k">Student ID</span>
                   <span className="v mono">{me.studentId}</span>
+                </div>
+              ) : null}
+              {me?.employeeId ? (
+                <div className="kv">
+                  <span className="k">Employee ID</span>
+                  <span className="v mono">{me.employeeId}</span>
                 </div>
               ) : null}
               <div className="kv">

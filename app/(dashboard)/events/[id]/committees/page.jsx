@@ -28,8 +28,8 @@ import {
   updateCommittee,
   updateTask,
 } from "@/lib/api/committees";
-import { listUsers } from "@/lib/api/users";
-import { usePermissions } from "@/lib/auth-context";
+import { listAssignableUsers, getEvent } from "@/lib/api/events";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { formatDate, formatTitle, fromDateTimeInput, toDateTimeInput } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
@@ -50,12 +50,25 @@ const COMMITTEE_TYPES = [
 ];
 const TASK_STATUSES = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"];
 
+const memberUserId = (member) => member?.user?.id ?? member?.userId ?? "";
+
 export default function EventCommitteesPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
+  const { me } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canManage = canForEvent("committee:manage", eventId, departmentId);
+  const canManageTasks = canForEvent("committee:manage_tasks", eventId, departmentId);
+  const canUpdateOwnTask = canForEvent("committee:update_own_task", eventId, departmentId);
 
   const [selected, setSelected] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -88,10 +101,10 @@ export default function EventCommitteesPage() {
   });
 
   const users = useAuthedQuery({
-    queryKey: queryKeys.users({ limit: 100, committee: true }),
-    queryFn: () => listUsers({ limit: 100 }),
-    enabled: can("committee:manage"),
-    staleTime: 300_000,
+    queryKey: queryKeys.assignableUsers(eventId),
+    queryFn: () => listAssignableUsers(eventId, { limit: 100 }),
+    enabled: canManage && Boolean(eventId),
+    staleTime: 60_000,
   });
 
   const refresh = () => {
@@ -167,9 +180,9 @@ export default function EventCommitteesPage() {
       updateTask(taskEdit.id, {
         title: taskEdit.title.trim(),
         status: taskEdit.status,
-        ...(taskEdit.assigneeId ? { assigneeId: taskEdit.assigneeId } : {}),
-        ...(taskEdit.dueAt ? { dueAt: fromDateTimeInput(taskEdit.dueAt) } : {}),
-        ...(taskEdit.notes.trim() ? { notes: taskEdit.notes.trim() } : {}),
+        assigneeId: taskEdit.assigneeId || null,
+        dueAt: taskEdit.dueAt ? fromDateTimeInput(taskEdit.dueAt) : null,
+        notes: taskEdit.notes.trim() || null,
       }),
     onSuccess: () => {
       toast.ok("Task saved");
@@ -184,9 +197,7 @@ export default function EventCommitteesPage() {
     mutationFn: () =>
       updateCommittee(committeeEdit.id, {
         name: committeeEdit.name.trim(),
-        ...(committeeEdit.description.trim()
-          ? { description: committeeEdit.description.trim() }
-          : {}),
+        description: committeeEdit.description.trim() || null,
       }),
     onSuccess: () => {
       toast.ok("Committee updated");
@@ -203,7 +214,7 @@ export default function EventCommitteesPage() {
         title="Committees"
         description="Committee membership grants event-scoped rights only; it never widens event administration."
         actions={
-          can("committee:manage") ? (
+          canManage ? (
             <Button onClick={() => setCreateOpen(true)}>
               <Icon name="plus" size={15} />
               New committee
@@ -264,7 +275,7 @@ export default function EventCommitteesPage() {
                   </div>
                   <div className="sub">Members and leads.</div>
                 </div>
-                {can("committee:manage") && active ? (
+                {canManage && active ? (
                   <>
                     <Button
                       variant="ghost"
@@ -293,24 +304,26 @@ export default function EventCommitteesPage() {
 
               {committee.isPending ? (
                 <SkeletonText lines={3} />
+              ) : committee.error ? (
+                <ErrorState error={committee.error} onRetry={() => committee.refetch()} />
               ) : committee.data?.members?.length ? (
                 <div className="col g2">
                   {committee.data.members.map((member) => (
-                    <div className="row between panel" key={member.id ?? member.userId}>
+                    <div className="row between panel" key={member.id ?? memberUserId(member)}>
                       <div>
                         <div className="t-sm strong">
-                          {member.user?.fullName ?? member.userId?.slice(0, 8)}
+                          {member.user?.fullName ?? memberUserId(member).slice(0, 8)}
                         </div>
                         <div className="t-cap muted">
                           {formatTitle(member.roleInCommittee ?? "MEMBER")}
                         </div>
                       </div>
-                      {can("committee:manage") ? (
+                      {canManage ? (
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() =>
-                            removeCommitteeMember(active, member.userId)
+                            removeCommitteeMember(active, memberUserId(member))
                               .then(() => {
                                 toast.ok("Member removed");
                                 refresh();
@@ -330,9 +343,13 @@ export default function EventCommitteesPage() {
                 <p className="t-cap muted">No members yet.</p>
               )}
 
-              {can("committee:manage") && active ? (
+              {canManage && active ? (
                 <div className="grid g-2 mt12">
-                  <Field label="Person" htmlFor="committee-member">
+                  <Field
+                    label="Person"
+                    htmlFor="committee-member"
+                    error={users.error ? describeError(users.error) : undefined}
+                  >
                     <Select
                       id="committee-member"
                       value={memberForm.userId}
@@ -391,6 +408,8 @@ export default function EventCommitteesPage() {
 
               {tasks.isPending ? (
                 <SkeletonText lines={3} />
+              ) : tasks.error ? (
+                <ErrorState error={tasks.error} onRetry={() => tasks.refetch()} />
               ) : tasks.data?.items?.length ? (
                 <div className="col g2">
                   {tasks.data.items.map((task) => (
@@ -403,20 +422,24 @@ export default function EventCommitteesPage() {
                         </div>
                       </div>
                       <div className="row g6">
-                        <Select
-                          aria-label={`Status for ${task.title}`}
-                          value={task.status ?? "TODO"}
-                          onChange={(changeEvent) =>
-                            changeStatus.mutate({ taskId: task.id, status: changeEvent.target.value })
-                          }
-                        >
-                          {TASK_STATUSES.map((status) => (
-                            <option key={status} value={status}>
-                              {formatTitle(status)}
-                            </option>
-                          ))}
-                        </Select>
-                        {can("committee:manage_tasks") ? (
+                        {canManageTasks || (task.assigneeId === me?.id && canUpdateOwnTask) ? (
+                          <Select
+                            aria-label={`Status for ${task.title}`}
+                            value={task.status ?? "TODO"}
+                            onChange={(changeEvent) =>
+                              changeStatus.mutate({ taskId: task.id, status: changeEvent.target.value })
+                            }
+                          >
+                            {TASK_STATUSES.map((status) => (
+                              <option key={status} value={status}>
+                                {formatTitle(status)}
+                              </option>
+                            ))}
+                          </Select>
+                        ) : (
+                          <Badge tone="neutral">{formatTitle(task.status ?? "TODO")}</Badge>
+                        )}
+                        {canManageTasks ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -435,7 +458,7 @@ export default function EventCommitteesPage() {
                             Edit
                           </Button>
                         ) : null}
-                        {can("committee:manage_tasks") ? (
+                        {canManageTasks ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -461,7 +484,7 @@ export default function EventCommitteesPage() {
                 <p className="t-cap muted">No tasks yet.</p>
               )}
 
-              {can("committee:manage_tasks") && active ? (
+              {canManageTasks && active ? (
                 <div className="col g8 mt12">
                   <div className="grid g-2">
                     <Field label="Title" htmlFor="task-title">
@@ -486,8 +509,8 @@ export default function EventCommitteesPage() {
                       >
                         <option value="">Unassigned</option>
                         {(committee.data?.members ?? []).map((member) => (
-                          <option key={member.id ?? member.userId} value={member.userId}>
-                            {member.user?.fullName ?? member.userId}
+                          <option key={member.id ?? memberUserId(member)} value={memberUserId(member)}>
+                            {member.user?.fullName ?? memberUserId(member)}
                           </option>
                         ))}
                       </Select>
@@ -527,7 +550,7 @@ export default function EventCommitteesPage() {
             title="No committees"
             description="Create a committee to coordinate registration, logistics, or media for this event."
             action={
-              can("committee:manage") ? (
+              canManage ? (
                 <Button size="s" onClick={() => setCreateOpen(true)}>
                   New committee
                 </Button>
@@ -645,8 +668,8 @@ export default function EventCommitteesPage() {
             >
               <option value="">Unassigned</option>
               {(committee.data?.members ?? []).map((member) => (
-                <option key={member.id ?? member.userId} value={member.userId}>
-                  {member.user?.fullName ?? member.userId}
+                <option key={member.id ?? memberUserId(member)} value={memberUserId(member)}>
+                  {member.user?.fullName ?? memberUserId(member)}
                 </option>
               ))}
             </Select>

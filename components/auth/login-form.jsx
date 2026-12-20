@@ -59,7 +59,13 @@ export function LoginForm() {
         setError(SERVER_FIELDS[field], { type: "server", message });
       });
 
-      if (!mapped.length) setFormError(describeError(apiError));
+      if (!mapped.length) {
+        setFormError(
+          apiError.status === 401
+            ? "Invalid university email/student ID or password."
+            : describeError(apiError),
+        );
+      }
     }
   });
 

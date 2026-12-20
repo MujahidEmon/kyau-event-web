@@ -48,19 +48,18 @@ Only `.env.example` is committed. `.env.local` is ignored by git.
 
 ```
 app/                  App Router pages and layouts
-app/page.js           Public landing (calendar teaser, certificate lookup)
 app/prototype.css     Design system ported verbatim from the HTML prototype
 app/app.css           Small app-only style additions
 app/(auth)/           Sign-in and password reset (public)
-app/(dashboard)/      Authenticated shell and screens
+app/(dashboard)/      Authenticated admin console shell and screens
+app/certifications/   Public certificate verification
 components/ui/        Small primitives (Button, Card, Badge, Field, …)
 components/ui/motion.jsx  Motion provider, FadeIn/Stagger, TiltItem, Magnetic
 components/ui/aurora.jsx  Pointer spotlight + drifting aurora background
 components/layout/    Sidebar, topbar, notification bell, mobile nav, page header
 components/events/    Event form, tabs, picker, announcements
 components/account/   Profile and password forms
-components/payments/  Refund panel
-components/public/    Landing teaser and certificate lookup
+components/public/    Certificate lookup (used by verification)
 hooks/                useAuthedQuery / usePublicQuery / debounce
 lib/                  API client, token store, auth context, permissions, formatting
 lib/api/              One module per domain
@@ -75,22 +74,33 @@ docs/reference/       Copies of the backend design documents
 
 ## Current state
 
-Every screen in [`docs/WEB-BUILD-PLAN.md`](./docs/WEB-BUILD-PLAN.md) is
-implemented against the live API:
+The web app is the **admin and event-staff console**, and its `/dashboard` also
+serves a participant-facing event experience for students: published events open
+to the account are listed with their dynamic registration form, active
+registrations, and any assigned event roles. `/` redirects to `/login`, sign-in
+lands directly on `/dashboard`, and the old `/discover` routes redirect to
+`/dashboard`.
 
 | Area | Routes |
 |---|---|
-| Public | `/` (landing + public calendar), `/certifications/verify/[code]` |
-| Session | `/login`, `/reset-password`, `/profile` |
-| Overview | `/dashboard` |
+| Public | `/login`, `/reset-password`, `/certifications/verify/[code]` |
+| Session | `/profile` |
+| Overview | `/dashboard` (role-aware; Super Admin gets approvals/venues/departments, students get event discovery with registration) |
 | Events | `/events`, `/events/new`, `/events/[id]`, `/events/[id]/edit` |
-| Event tabs | `/events/[id]/registrations`, `form`, `payments`, `venues`, `committees`, `feedback`, `certificates`, `reports`, `tour` (via `/attendance/[eventId]`) |
-| Registrations | `/registrations`, `/registrations/[id]` |
-| Payments | `/payments`, `/events/[id]/payments`, `/payment-submissions/[id]` |
-| Attendance | `/attendance`, `/attendance/[eventId]`, `/checkin` |
-| Venues | `/venues`, `/venues/requests`, `/venues/[id]` |
-| Programs | `/committees`, `/feedback`, `/certificates`, `/reports`, `/notifications` |
-| Administration | `/departments`, `/categories`, `/users` |
+| Event tabs | `/events/[id]/registrations`, `form`, `payments`, `committees`, `feedback`, `certificates`, `reports`, `tour` (attendance via `/attendance/[eventId]`) |
+| Registrations | `/registrations` (event picker), `/registrations/[id]` |
+| Payments | `/payments` (event picker), `/events/[id]/payments`, `/payment-submissions/[id]` |
+| Attendance | `/attendance` (event picker), `/attendance/[eventId]`, `/checkin` |
+| Venues | `/venues`, `/venues/[id]` (Super Admin only; venue management) |
+| Programs | `/committees`, `/feedback`, `/certificates`, `/reports`, `/notifications`, `/my-roles` |
+| Administration | `/departments`, `/categories`, `/users`, `/approvals` |
+
+- Admin is a central-only role: it creates university-wide events and assigns
+  their staff. It has no department-event access and no registration capability;
+  registrations remain with the event's assigned staff/HOD and participants.
+- Waitlist is deferred for the first release: event forms create events with
+  waitlisting disabled, capacity-full registrations are rejected, and staff
+  registration screens expose only approve and reject.
 
 Known gaps that are backend, not UI:
 
@@ -109,7 +119,8 @@ Known gaps that are backend, not UI:
    password reached the client bundle.
 2. Add the deployed web origin to the backend's `CORS_ORIGINS` allow-list.
 3. Serve with `npm start` behind HTTPS (the build emits HSTS and a strict CSP).
-4. Verify after deploy: `/` renders the landing, `/robots.txt` and
+4. Verify after deploy: `/` redirects to `/login`, sign-in lands on
+   `/dashboard`, `/discover` redirects to `/dashboard`, `/robots.txt` and
    `/sitemap.xml` respond, `/dashboard` redirects an anonymous visitor to
    `/login`, and a certificate code resolves on `/certifications/verify/…`.
 5. The API must allow the deployed origin, and the camera permission is already

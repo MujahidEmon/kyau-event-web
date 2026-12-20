@@ -30,10 +30,16 @@ export function DataTable({
   const total = meta?.total ?? 0;
   const limit = meta?.limit ?? 20;
 
+  const keyFor = (row, index) => {
+    if (typeof rowKey === "function") return rowKey(row, index);
+    if (rowKey && row?.[rowKey] !== undefined && row?.[rowKey] !== null) return row[rowKey];
+    return row?.id ?? index;
+  };
+
   return (
     <div className={className}>
       <div className="twrap">
-        <table className="dt wide" aria-label={ariaLabel} aria-busy={loading || undefined}>
+        <table className="dt wide" aria-label={ariaLabel ?? "Data table"} aria-busy={loading || undefined}>
           <thead>
             <tr>
               {columns.map((column) => (
@@ -62,8 +68,8 @@ export function DataTable({
                     ))}
                   </tr>
                 ))
-              : rows?.map((row) => (
-                  <tr key={row[rowKey]}>
+              : rows?.map((row, rowIndex) => (
+                  <tr key={keyFor(row, rowIndex)}>
                     {columns.map((column) => (
                       <td
                         key={column.key}

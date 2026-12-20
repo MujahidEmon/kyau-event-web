@@ -7,9 +7,9 @@ const IS_DEV = process.env.NODE_ENV !== "production";
 const ACCOUNTS = IS_DEV
   ? [
       { role: "Super Admin", email: "admin@kyau.edu.bd", password: "ChangeMe12345" },
+      { role: "Admin", email: "universityadmin@kyau.edu.bd", password: "DevPass12345" },
       { role: "HOD", email: "hod@kyau.edu.bd", password: "DevPass12345" },
       { role: "Faculty", email: "faculty@kyau.edu.bd", password: "DevPass12345" },
-      { role: "Faculty Staff", email: "facultystaff@kyau.edu.bd", password: "DevPass12345" },
       {
         role: "Student",
         email: "student@kyau.edu.bd",

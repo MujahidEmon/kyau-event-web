@@ -2,19 +2,30 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { Select } from "@/components/ui/select";
 import { Icon } from "@/components/ui/icons";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { SkeletonText } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
-import { listMyCommittees, listTasks } from "@/lib/api/committees";
+import { listMyCommittees, listTasks, updateTask } from "@/lib/api/committees";
+import { useAuth, usePermissions } from "@/lib/auth-context";
+import { describeError } from "@/lib/errors";
 import { formatDate, formatTitle } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
+const TASK_STATUSES = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"];
+
 export default function MyCommitteesPage() {
   const [selected, setSelected] = useState("");
+  const { me } = useAuth();
+  const { can } = usePermissions();
+  const toast = useToast();
+  const queryClient = useQueryClient();
 
   const committees = useAuthedQuery({
     queryKey: queryKeys.myCommittees,
@@ -27,6 +38,18 @@ export default function MyCommitteesPage() {
     queryKey: queryKeys.tasks(active, { limit: 50 }),
     queryFn: () => listTasks(active, { limit: 50 }),
     enabled: Boolean(active),
+  });
+
+  const activeCommittee = committees.data?.find((committee) => committee.id === active);
+  const isLead = activeCommittee?.myRole === "LEAD";
+  const updateStatus = useMutation({
+    mutationFn: ({ taskId, status }) => updateTask(taskId, { status }),
+    onSuccess: () => {
+      toast.ok("Task updated");
+      queryClient.invalidateQueries({ queryKey: queryKeys.tasks(active, { limit: 50 }) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.myCommittees });
+    },
+    onError: (mutationError) => toast.error("Could not update task", describeError(mutationError)),
   });
 
   return (
@@ -74,7 +97,7 @@ export default function MyCommitteesPage() {
                     <span className="t-sm strong" style={{ display: "block" }}>
                       {committee.name ?? formatTitle(committee.type)}
                     </span>
-                    <span className="t-cap muted">{formatTitle(committee.roleInCommittee ?? committee.role ?? "MEMBER")}</span>
+                    <span className="t-cap muted">{formatTitle(committee.myRole ?? committee.roleInCommittee ?? committee.role ?? "MEMBER")}</span>
                   </span>
                 </button>
               ))}
@@ -103,9 +126,28 @@ export default function MyCommitteesPage() {
                         {task.dueAt ? ` · due ${formatDate(task.dueAt)}` : ""}
                       </div>
                     </div>
-                    <Badge tone={task.status === "DONE" ? "ok" : task.status === "IN_PROGRESS" ? "warn" : "neutral"}>
-                      {formatTitle(task.status ?? "TODO")}
-                    </Badge>
+                    {can("committee:manage_tasks") || isLead || task.assigneeId === me?.id ? (
+                      <Select
+                        aria-label={`Status for ${task.title}`}
+                        style={{ width: 150 }}
+                        value={task.status ?? "TODO"}
+                        onChange={(changeEvent) =>
+                          updateStatus.mutate({ taskId: task.id, status: changeEvent.target.value })
+                        }
+                      >
+                        {TASK_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {formatTitle(status)}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : (
+                      <Badge
+                        tone={task.status === "DONE" ? "ok" : task.status === "IN_PROGRESS" ? "warn" : "neutral"}
+                      >
+                        {formatTitle(task.status ?? "TODO")}
+                      </Badge>
+                    )}
                   </div>
                 ))}
               </div>

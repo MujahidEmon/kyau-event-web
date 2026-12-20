@@ -26,30 +26,43 @@ export function ProfileForm({ me }) {
     resolver: zodResolver(profileSchema),
     defaultValues: {
       fullName: me?.fullName ?? "",
+      email: me?.email ?? "",
       phone: me?.phone ?? "",
     },
   });
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
-    const body = { fullName: values.fullName.trim() };
     const phone = values.phone?.trim();
-    if (phone) body.phone = phone;
+    const body = {
+      fullName: values.fullName.trim(),
+      email: values.email.trim().toLowerCase(),
+      phone: phone ? phone : null,
+    };
 
     try {
       const updated = await updateMe(body);
       await reload();
       reset({
         fullName: updated?.fullName ?? body.fullName,
-        phone: updated?.phone ?? body.phone ?? "",
+        email: updated?.email ?? body.email,
+        phone: updated?.phone ?? "",
       });
-      toast.ok("Profile updated");
+      toast.ok("Profile updated", "Your changes are saved.");
     } catch (error) {
       const apiError = toApiError(error);
+      if (apiError.code === "email_in_use") {
+        setError("email", { type: "server", message: "That email is already in use." });
+        return;
+      }
       const mapped = fieldErrors(apiError);
       let used = false;
       if (mapped.fullName) {
         setError("fullName", { type: "server", message: mapped.fullName });
+        used = true;
+      }
+      if (mapped.email) {
+        setError("email", { type: "server", message: mapped.email });
         used = true;
       }
       if (mapped.phone) {
@@ -77,7 +90,28 @@ export function ProfileForm({ me }) {
         />
       </Field>
 
-      <Field label="Phone" htmlFor="profile-phone" hint="Optional. Shown to event organizers." error={errors.phone?.message}>
+      <Field
+        label="University email"
+        htmlFor="profile-email"
+        error={errors.email?.message}
+        hint="Used for sign-in, tickets, certificates and event notifications."
+      >
+        <Input
+          id="profile-email"
+          type="email"
+          autoComplete="email"
+          invalid={Boolean(errors.email)}
+          suppressHydrationWarning
+          {...register("email")}
+        />
+      </Field>
+
+      <Field
+        label="Contact no"
+        htmlFor="profile-phone"
+        hint="Optional. Shown to event organizers."
+        error={errors.phone?.message}
+      >
         <Input
           id="profile-phone"
           type="tel"
@@ -85,10 +119,6 @@ export function ProfileForm({ me }) {
           invalid={Boolean(errors.phone)}
           {...register("phone")}
         />
-      </Field>
-
-      <Field label="Email" htmlFor="profile-email" hint="Email changes are handled by university IT.">
-        <Input id="profile-email" value={me?.email ?? ""} readOnly disabled />
       </Field>
 
       <div className="row g8">

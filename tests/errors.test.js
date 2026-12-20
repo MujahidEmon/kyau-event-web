@@ -52,6 +52,13 @@ describe("describeError", () => {
     const message = describeError({ response: { status: 403, data: {} } });
     expect(message).toMatch(/access/i);
   });
+
+  it("prefers a specific server message when one is provided", () => {
+    const message = describeError({
+      response: { status: 409, data: { code: "invalid_transition", message: "Cannot cancel now" } },
+    });
+    expect(message).toBe("Cannot cancel now");
+  });
 });
 
 describe("shouldRetryQuery", () => {

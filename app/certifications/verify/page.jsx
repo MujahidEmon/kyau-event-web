@@ -32,8 +32,8 @@ export default function VerifyCertificateIndexPage() {
 
         <VerifyLookup />
 
-        <Link className="btn secondary" href="/" style={{ marginTop: 14, width: "100%" }}>
-          Back to KYAU Events
+        <Link className="btn secondary" href="/login" style={{ marginTop: 14, width: "100%" }}>
+          Sign in to KYAU Events
         </Link>
       </div>
     </main>

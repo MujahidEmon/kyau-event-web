@@ -90,8 +90,10 @@ before events can be authored.
 
 | Role | Scope | Meaning |
 |---|---|---|
-| `SUPER_ADMIN` | Global | Full administration, all departments, institution reports, venue approval, event approval (today), refunds |
-| `DEPT_ADMIN` | Department | Department head: department users/events/reports, payment configuration, venue requests |
+| `SUPER_ADMIN` | Global | Full administration, all departments, institution reports, venue approval, final event approval |
+| `ADMIN` | Global | Central administration: create university-wide central events, assign their event staff and manage those central events only. No department-event access; department events stay with the HOD/department scope. No registration capability. |
+| `DEPT_ADMIN` | Department | Department head (HOD): department users/events/reports, first-stage event approval, full department event operations (registrations, check-in, committees, certificates), payment configuration, venue requests |
+| `FACULTY` | Department | Manage all events in their department: create/edit/submit, assign staff, registrations, check-in/attendance, committees, certificates, feedback, payment configuration, reports; sensitive post-approval edits re-open HOD approval and publishing remains HOD/Admin/Super Admin |
 | `ORGANIZER` | Department + event assignment | Creates events for their department; operational rights come from an `ORGANIZER` assignment on a specific event |
 | `STUDENT` | Self | Self-service: browse, register, pay, ticket, certificate, feedback |
 | `COMMITTEE_MEMBER` | Event | Only committee-scoped rights; never event administration |
@@ -115,16 +117,18 @@ keys. `SUPER_ADMIN` resolves to `*` server-side and receives the full list.
 | user | `read_self`, `update_self`, `read_dept`, `read_any`, `create`, `update`, `deactivate`, `assign_role` |
 | department | `read`, `create`, `update`, `deactivate`, `manage_admin` |
 | category | `read`, `create`, `update`, `deactivate` |
-| event | `create`, `update_draft`, `update`, `submit`, `approve`, `reject`, `publish`, `cancel`, `complete`, `archive`, `read_public`, `read_assigned`, `read_dept`, `read_any`, `assign_staff` |
+| event | `create`, `update_draft`, `update`, `submit`, `hod_approve`, `hod_reject`, `approve`, `reject`, `publish`, `cancel`, `complete`, `archive`, `read_public`, `read_assigned`, `read_dept`, `read_any`, `assign_staff` |
 | venue | `read`, `manage`, `request`, `approve`, `cancel`, `read_allocations` |
 | registration | `create_self`, `read_self`, `cancel_self`, `read_assigned`, `read_dept`, `read_participant_data`, `approve`, `reject`, `waitlist`, `export` |
-| payment | `submit_self`, `read_self`, `read_assigned`, `configure`, `verify`, `reject`, `request_resubmission`, `add_note`, `record_refund`, `read_proof` |
+| payment | `submit_self`, `read_self`, `read_assigned`, `configure`, `verify`, `reject`, `request_resubmission`, `add_note`, `read_proof` |
 | attendance | `checkin`, `manual_checkin`, `correct`, `read_assigned` |
 | committee | `read_assigned`, `manage`, `manage_tasks`, `update_own_task` |
 | report | `read_assigned`, `read_dept`, `read_any`, `export` |
 | audit | `read` (catalog only; **no HTTP endpoint**) |
 | certificate | `issue`, `revoke`, `read_self` |
 | feedback | `submit_self`, `read_summary` |
+| food | `read`, `manage` |
+| volunteer | `manage` |
 
 Keys are literal strings. There is no wildcard returned except the server-side
 `*` for Super Admin; do not implement client wildcard logic beyond treating `*`
@@ -149,7 +153,7 @@ as "all".
 
 Intentionally **not** granted: `user:create`, `user:assign_role` (D-H),
 `event:approve`/`event:reject` (D-5), payment verification/read/proof (D-F),
-`payment:record_refund` (D-10), `venue:approve`.
+`venue:approve`.
 
 **ORGANIZER** (department scope): `event:create`, `event:update_draft`,
 `event:update`, `event:submit`, `event:read_dept`. Operational rights
@@ -186,8 +190,7 @@ Committee membership adds `LEAD` → `committee:read_assigned`,
 
 - A Department Admin is **not** an event approver and **not** a payment verifier
   today.
-- Only Super Admin can approve/reject events (D-5), record refunds (D-10), and
-  approve venue requests.
+- Only Super Admin can approve/reject events (D-5) and approve venue requests.
 - Organizers cannot publish events; only `event:publish` holders (DEPT_ADMIN,
   Super Admin) can.
 - Assigned organizers can read/manage only their assigned events.
@@ -210,7 +213,7 @@ envelope and centralized error handling.
 | event-categories | The six approved categories |
 | events | Events, lifecycle transitions, sessions, speakers, staff assignments, registration window |
 | registrations | Self-registration, custom forms, approval/rejection/waitlist/cancel, history |
-| payments | Per-event config, method accounts, submissions, review decisions, refunds |
+| payments | Per-event config, method accounts, submissions, review decisions |
 | attendance | Tickets, QR check-in, manual check-in, corrections |
 | venues | Room catalogue, allocation request/approval with overlap-proof bookings |
 | committees | Committees, members, tasks |
@@ -241,10 +244,9 @@ All ids are UUIDs; all timestamps are `timestamptz` (UTC). Money is
 - `EventAudience`: `UNIVERSITY | DEPARTMENT | DEPARTMENT_AND_GUESTS`
 - `FieldType`: `TEXT | TEXTAREA | NUMBER | DATE | SELECT | MULTISELECT | CHECKBOX | FILE`
 - `RegistrationStatus`: `PENDING | APPROVED | CONFIRMED | REJECTED | WAITLISTED | CANCELLED | WITHDRAWN`
-- `PaymentStatus`: `UNPAID | WAIVED | SUBMITTED | UNDER_REVIEW | VERIFIED | REJECTED | RESUBMISSION_REQUIRED | REFUNDED`
+- `PaymentStatus`: `UNPAID | WAIVED | SUBMITTED | UNDER_REVIEW | VERIFIED | REJECTED | RESUBMISSION_REQUIRED`
 - `PaymentMethod`: `BKASH | NAGAD | ROCKET | OTHER_MFS | BANK`
 - `ReviewDecision`: `VERIFY | REJECT | REQUEST_RESUBMISSION`
-- `RefundStatus`: `RECORDED | PROCESSED`
 - `TicketStatus`: `ACTIVE | REVOKED | USED`
 - `AttendanceMethod`: `QR | MANUAL`
 - `CommitteeType`: `ORGANIZING | REGISTRATION | TRANSPORT | FINANCE | HOSPITALITY | DISCIPLINE | MEDIA | DECORATION | TECHNICAL | RECEPTION | CULTURAL | VOLUNTEER`
@@ -321,9 +323,6 @@ References globally unique per `(method, referenceNormalized)` excluding
 `REJECTED`.
 
 **PaymentReview:** `submissionId`, `reviewerId`, `decision`, `reason?`, `note?`.
-
-**Refund:** `registrationId`, `submissionId?`, `amount`, `reason?`, `status`,
-`recordedById`.
 
 **Ticket:** `registrationId`, `eventId`, `tokenHash` (unique; only the hash is
 stored), `status`, `issuedAt`, `usedAt?`, `usedById?`, `revokedAt?`,
@@ -498,7 +497,7 @@ state that can hold a ticket.
 `UNPAID → SUBMITTED → UNDER_REVIEW → VERIFIED | REJECTED |
 RESUBMISSION_REQUIRED`. Free events start at `WAIVED` and never enter review.
 `REJECTED`/`RESUBMISSION_REQUIRED` may submit a **new** submission; prior rows and
-decisions are preserved. `VERIFIED → REFUNDED` is record-only.
+decisions are preserved.
 
 ### Ticket
 
@@ -514,10 +513,7 @@ resets the ticket's `usedAt`/`usedById`; corrections are append-only.
 
 ### Venue allocation
 
-`PENDING → APPROVED | REJECTED`; `PENDING | APPROVED → CANCELLED`. Only
-APPROVED bookings mark a room as booked, and overlapping approved bookings for
-the same room are impossible (PostgreSQL exclusion constraint). Only the Head of
-Department (`DEPT_ADMIN`) may request; only Super Admin approves/rejects.
+Venue approval workflow is **removed**. Venues are managed by the Super Admin (add / edit / remove). An event selects a managed venue via `venueId`; when the event is **approved**, the venue is booked automatically for the event window. Publishing does not require a separate venue approval. Cancelling or re-opening approval releases the booking; overlapping automatic bookings are rejected (`409 venue_unavailable`).
 
 ---
 
@@ -655,9 +651,10 @@ metadata when managed storage is unavailable. Staff proof access is audited.
 
 In-app only — no push/FCM. Poll `GET /notifications` or refetch on window focus.
 `meta.unread` counts unread items. Emitted after commit on registration
-approval/rejection, payment decisions, and announcements. `POST
-/notifications/read-all` and `PATCH /notifications/{id}/read` return `204`/`200`
-and never another user's row (404).
+approval/rejection, payment decisions, announcements, and event/committee role
+assignment or removal (`EVENT_ASSIGNMENT`, payload includes `eventId` and
+`roleLabel`). `POST /notifications/read-all` and `PATCH /notifications/{id}/read`
+return `204`/`200` and never another user's row (404).
 
 ---
 
@@ -667,7 +664,7 @@ and never another user's row (404).
 
 Auth (login/refresh/logout/change/admin reset), users, departments, categories,
 events + lifecycle + sessions/speakers + assignments, venues and room allocation,
-registrations + custom forms + waitlist, payments + manual review + refunds,
+registrations + custom forms + waitlist, payments + manual review,
 tickets, QR/manual attendance + corrections, committees/tasks, tours
 (foundation), notifications/announcements, reports + CSV, dashboard, feedback,
 certificates (PDF + public verification), media, OpenAPI.

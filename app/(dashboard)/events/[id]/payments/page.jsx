@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
 import { PageHeader } from "@/components/layout/page-header";
+import { PaymentReviewDialog } from "@/components/payments/payment-review-dialog";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -13,7 +14,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { Segmented, Toolbar } from "@/components/ui/segmented";
-import { EmptyState, ErrorState } from "@/components/ui/state";
+import { AccessDenied, EmptyState, ErrorState } from "@/components/ui/state";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
@@ -25,7 +26,7 @@ import {
   upsertMethodAccount,
 } from "@/lib/api/payments";
 import { getEvent } from "@/lib/api/events";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { formatDate, formatEnum, formatMoney, fromDateTimeInput, toDateTimeInput } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
@@ -44,24 +45,30 @@ const STATUSES = [
 export default function EventPaymentsPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState("");
   const [method, setMethod] = useState("");
+  const [reviewId, setReviewId] = useState(null);
 
   const eventQuery = useAuthedQuery({
     queryKey: queryKeys.event(eventId),
     queryFn: () => getEvent(eventId),
     enabled: Boolean(eventId),
   });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canConfigure = canForEvent("payment:configure", eventId, departmentId);
+  const canReadSubmissions = canForEvent("payment:read_assigned", eventId, departmentId);
+  const canView = canConfigure || canReadSubmissions;
 
   const configQuery = useAuthedQuery({
     queryKey: queryKeys.paymentConfig(eventId),
     queryFn: () => getPaymentConfig(eventId),
-    enabled: Boolean(eventId),
+    enabled: Boolean(eventId) && canView,
     retry: false,
   });
   const config = configQuery.data;
@@ -70,12 +77,19 @@ export default function EventPaymentsPage() {
   const submissions = useAuthedQuery({
     queryKey: queryKeys.submissions(eventId, filters),
     queryFn: () => listEventSubmissions(eventId, filters),
-    enabled: Boolean(eventId) && can("payment:read_assigned"),
+    enabled: Boolean(eventId) && canReadSubmissions,
     placeholderData: keepPreviousData,
   });
 
-  const refreshConfig = () =>
+  const refreshConfig = () => {
     queryClient.invalidateQueries({ queryKey: queryKeys.paymentConfig(eventId) });
+    queryClient.invalidateQueries({ queryKey: ["registrations", eventId] });
+    queryClient.invalidateQueries({ queryKey: ["registrations"] });
+    queryClient.invalidateQueries({ queryKey: ["event", eventId] });
+    queryClient.invalidateQueries({ queryKey: ["events"] });
+    queryClient.invalidateQueries({ queryKey: ["payments"] });
+    queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+  };
 
   const columns = [
     {
@@ -98,9 +112,26 @@ export default function EventPaymentsPage() {
     },
     { key: "method", label: "Method", render: (row) => formatEnum(row.method) },
     {
-      key: "reference",
-      label: "Reference",
-      render: (row) => <span className="mono">{row.referenceNormalized ?? "—"}</span>,
+      key: "note",
+      label: "Payment note / TXID",
+      render: (row) => {
+        const text = row.note || row.referenceRaw || row.referenceNormalized || "—";
+        return (
+          <span
+            className="t-cap"
+            style={{
+              display: "block",
+              maxWidth: 220,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={text}
+          >
+            {text}
+          </span>
+        );
+      },
     },
     { key: "status", label: "Status", render: (row) => <StatusBadge status={row.status} /> },
     {
@@ -114,12 +145,23 @@ export default function EventPaymentsPage() {
       label: "",
       className: "act",
       render: (row) => (
-        <Link className="btn secondary s" href={`/payment-submissions/${row.id}`}>
+        <Button variant="secondary" size="sm" onClick={() => setReviewId(row.id)}>
           Review
-        </Link>
+        </Button>
       ),
     },
   ];
+
+  if (!canView) {
+    return (
+      <div className="card">
+        <AccessDenied
+          title="Payments are not available to you"
+          description="Payment tools need payment:configure or payment:read_assigned on this event."
+        />
+      </div>
+    );
+  }
 
   return (
     <>
@@ -156,7 +198,7 @@ export default function EventPaymentsPage() {
                 key={config?.id ?? "new"}
                 eventId={eventId}
                 config={config}
-                canEdit={can("payment:configure")}
+                canEdit={canConfigure}
                 onSaved={refreshConfig}
                 onError={(message) => toast.error("Could not save", message)}
                 onSavedToast={() => toast.ok("Payment configuration saved")}
@@ -184,10 +226,11 @@ export default function EventPaymentsPage() {
                         {account.isEnabled === false ? " · disabled" : ""}
                       </div>
                     </div>
-                    {can("payment:configure") ? (
+                    {canConfigure ? (
                       <Button
                         variant="ghost"
                         size="s"
+                        disabled={!config?.id}
                         onClick={() =>
                           deleteMethodAccount(config.id, account.id)
                             .then(() => {
@@ -209,7 +252,7 @@ export default function EventPaymentsPage() {
               <p className="t-cap muted">No method accounts configured.</p>
             )}
 
-            {can("payment:configure") && config ? (
+            {canConfigure && config ? (
               <MethodAccountForm
                 eventId={eventId}
                 currency={config.currency}
@@ -231,11 +274,11 @@ export default function EventPaymentsPage() {
                 <div className="sub">Newest first. Assigned verifiers only.</div>
               </div>
             </div>
-            {!can("payment:read_assigned") ? (
+            {!canReadSubmissions ? (
               <EmptyState
                 icon="shield"
-                title="Not available to you"
-                description="Reading payment submissions requires an event verifier assignment."
+                title="Submissions need an assigned verifier"
+                description="Reviewing payment submissions requires a PAYMENT_VERIFIER event assignment. Assign one from the event's Staff assignments card, then return here to review submissions."
               />
             ) : submissions.error ? (
               <ErrorState error={submissions.error} onRetry={() => submissions.refetch()} />
@@ -286,6 +329,15 @@ export default function EventPaymentsPage() {
           </Card>
         </div>
       </div>
+
+      {reviewId ? (
+        <PaymentReviewDialog
+          key={reviewId}
+          submissionId={reviewId}
+          open
+          onClose={() => setReviewId(null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -468,6 +520,7 @@ function MethodAccountForm({ eventId, currency, onSaved, onError }) {
             <option value="PERSONAL">Personal</option>
             <option value="AGENT">Agent</option>
             <option value="MERCHANT">Merchant</option>
+            <option value="BANK_ACCOUNT">Bank account</option>
           </Select>
         </Field>
       </div>

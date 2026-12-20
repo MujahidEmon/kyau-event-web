@@ -11,11 +11,12 @@ import { queryKeys } from "@/lib/query-keys";
 import { getEvent } from "@/lib/api/events";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { usePermissions } from "@/lib/auth-context";
+import { EVENT_EDITABLE_STATUSES } from "@/lib/event-actions";
 
 export default function EditEventPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
 
   const { data: event, isPending, error, refetch } = useAuthedQuery({
     queryKey: queryKeys.event(eventId),
@@ -39,10 +40,26 @@ export default function EditEventPage() {
     );
   }
 
-  if (!can("event:update")) {
+  if (!canForEvent("event:update", event.id, event.departmentId)) {
     return (
       <div className="card">
         <AccessDenied description="Editing events requires the event:update permission." />
+      </div>
+    );
+  }
+
+  if (!EVENT_EDITABLE_STATUSES.includes(event.status)) {
+    return (
+      <div className="card">
+        <AccessDenied
+          title="This event can no longer be edited"
+          description={`Events in ${event.status} status are read-only.`}
+          action={
+            <Link className="btn secondary s" href={`/events/${event.id}`}>
+              Back to event
+            </Link>
+          }
+        />
       </div>
     );
   }

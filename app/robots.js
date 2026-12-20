@@ -2,7 +2,9 @@ import { SITE_URL } from "@/lib/env";
 
 const PRIVATE_ROUTES = [
   "/dashboard",
+  "/approvals",
   "/events",
+  "/my-roles",
   "/registrations",
   "/payments",
   "/payment-submissions",
@@ -26,7 +28,7 @@ export default function robots() {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/login", "/discover", "/certifications/verify"],
+        allow: ["/login", "/certifications/verify"],
         disallow: PRIVATE_ROUTES,
       },
     ],

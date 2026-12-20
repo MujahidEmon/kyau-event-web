@@ -45,7 +45,7 @@ const ACTION_COPY = {
 export default function PaymentSubmissionPage() {
   const params = useParams();
   const id = params?.id;
-  const { can } = usePermissions();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -78,7 +78,9 @@ export default function PaymentSubmissionPage() {
     if (submission?.registrationId) {
       queryClient.invalidateQueries({ queryKey: ["registration", submission.registrationId] });
     }
+    queryClient.invalidateQueries({ queryKey: ["registrations"] });
     queryClient.invalidateQueries({ queryKey: ["payments"] });
+    queryClient.invalidateQueries({ queryKey: ["events"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   };
 
@@ -134,6 +136,15 @@ export default function PaymentSubmissionPage() {
 
   const proof = proofQuery.data;
   const copy = action ? ACTION_COPY[action] : null;
+  const eventId = submission.registration?.eventId;
+  const departmentId = submission.registration?.event?.departmentId;
+  const canReadAssigned = canForEvent("payment:read_assigned", eventId, departmentId);
+  const canVerify = canForEvent("payment:verify", eventId, departmentId);
+  const canReject = canForEvent("payment:reject", eventId, departmentId);
+  const canRequestResubmission = canForEvent("payment:request_resubmission", eventId, departmentId);
+  const canAddNote =
+    canVerify && canForEvent("payment:add_note", eventId, departmentId);
+  const minText = action === "note" ? 1 : 5;
 
   return (
     <>
@@ -143,11 +154,18 @@ export default function PaymentSubmissionPage() {
         meta={<StatusBadge status={submission.status} />}
         actions={
           <>
-            <Link className="btn secondary" href="/payments">
+            <Link
+              className="btn secondary"
+              href={
+                canReadAssigned
+                  ? "/payments"
+                  : `/registrations/${submission.registrationId}`
+              }
+            >
               <Icon name="back" size={15} />
-              Payment queues
+              {canReadAssigned ? "Payment queues" : "Back to registration"}
             </Link>
-            {can("payment:verify") && submission.status === "SUBMITTED" ? (
+            {canVerify && submission.status === "SUBMITTED" ? (
               <Button
                 variant="secondary"
                 loading={underReview.isPending}
@@ -156,24 +174,24 @@ export default function PaymentSubmissionPage() {
                 Mark under review
               </Button>
             ) : null}
-            {can("payment:verify") && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
+            {canVerify && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
               <Button onClick={() => setAction("verify")}>
                 <Icon name="approve" size={15} />
                 Verify
               </Button>
             ) : null}
-            {can("payment:reject") && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
+            {canReject && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
               <Button variant="danger" onClick={() => setAction("reject")}>
                 Reject
               </Button>
             ) : null}
-            {can("payment:request_resubmission") &&
-            ["SUBMITTED", "UNDER_REVIEW", "REJECTED"].includes(submission.status) ? (
+            {canRequestResubmission &&
+            ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
               <Button variant="secondary" onClick={() => setAction("resubmission")}>
                 Request resubmission
               </Button>
             ) : null}
-            {can("payment:add_note") ? (
+            {canAddNote ? (
               <Button variant="ghost" onClick={() => setAction("note")}>
                 Add note
               </Button>
@@ -239,7 +257,7 @@ export default function PaymentSubmissionPage() {
               </div>
             </div>
             {!submission.proof ? (
-              <p className="t-cap muted">No proof file was attached.</p>
+              <p className="t-cap muted">No proof file is attached or available to your role.</p>
             ) : proofQuery.isPending ? (
               <SkeletonText lines={2} />
             ) : proofQuery.error ? (
@@ -283,6 +301,8 @@ export default function PaymentSubmissionPage() {
             </div>
             {reviewsQuery.isPending ? (
               <SkeletonText lines={3} />
+            ) : reviewsQuery.error ? (
+              <ErrorState error={reviewsQuery.error} onRetry={() => reviewsQuery.refetch()} />
             ) : reviewsQuery.data?.length ? (
               <div className="tl">
                 {reviewsQuery.data.map((review) => (
@@ -292,6 +312,7 @@ export default function PaymentSubmissionPage() {
                       <span className="t-cap muted">{formatDate(review.createdAt)}</span>
                     </div>
                     {review.reason ? <div className="t-cap muted">{review.reason}</div> : null}
+                    {review.note ? <div className="t-cap muted">Note: {review.note}</div> : null}
                     {review.reviewer?.fullName ? (
                       <div className="t-cap muted2">by {review.reviewer.fullName}</div>
                     ) : null}
@@ -328,7 +349,9 @@ export default function PaymentSubmissionPage() {
         description={
           action === "verify"
             ? "Verifying may confirm the registration if approval is already satisfied."
-            : "This is recorded on the submission and shown to the participant."
+            : action === "note"
+              ? "Internal note — recorded in the audit log and not shown to the participant."
+              : "This is recorded on the submission and shown to the participant."
         }
         footer={
           <>
@@ -342,7 +365,7 @@ export default function PaymentSubmissionPage() {
             <Button
               variant={copy?.tone ?? "primary"}
               loading={submitAction.isPending}
-              disabled={copy?.required ? text.trim().length < 3 : false}
+              disabled={copy?.required ? text.trim().length < minText : false}
               onClick={() => submitAction.mutate()}
             >
               {copy?.label ?? "Confirm"}
@@ -354,7 +377,11 @@ export default function PaymentSubmissionPage() {
           label={action === "note" ? "Note" : action === "verify" ? "Note (optional)" : "Reason"}
           htmlFor="review-text"
           required={copy?.required}
-          hint="3–500 characters."
+          hint={
+            action === "verify"
+              ? "Optional; up to 500 characters."
+              : `${minText}–500 characters.`
+          }
         >
           <Textarea
             id="review-text"

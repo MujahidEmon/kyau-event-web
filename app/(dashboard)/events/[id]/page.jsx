@@ -7,6 +7,7 @@ import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
 import { SessionsCard } from "@/components/events/session-card";
 import { SpeakersCard } from "@/components/events/speaker-card";
+import { StaffAssignmentPicker } from "@/components/events/staff-assignment-picker";
 import { AnnouncementsCard } from "@/components/events/announcements-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, StatusBadge } from "@/components/ui/badge";
@@ -33,6 +34,8 @@ import {
   deleteSpeaker,
   getEvent,
   getStatusHistory,
+  hodApproveEvent,
+  hodRejectEvent,
   listAssignments,
   listSessions,
   listSpeakers,
@@ -41,10 +44,10 @@ import {
   submitEvent,
   updateSession,
   updateSpeaker,
+  updateEvent,
   updateRegistrationWindow,
 } from "@/lib/api/events";
-import { listUsers } from "@/lib/api/users";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { eventActions } from "@/lib/event-actions";
 import {
@@ -54,22 +57,17 @@ import {
   formatNumber,
   formatTitle,
   fromDateTimeInput,
+  initials,
   toDateTimeInput,
 } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
-
-const ASSIGNMENT_TYPES = [
-  "ORGANIZER",
-  "PAYMENT_VERIFIER",
-  "SCANNER",
-  "COMMITTEE_LEAD",
-  "COMMITTEE_MEMBER",
-  "VOLUNTEER",
-];
+import { ASSIGNMENT_TYPE_OPTIONS, assignmentTypeLabel } from "@/lib/roles";
 
 function actionLabel(type) {
   return {
     submit: "Submitted for approval",
+    hod_approve: "HOD approved",
+    hod_reject: "Rejected by HOD",
     approve: "Event approved",
     reject: "Event rejected",
     publish: "Event published",
@@ -82,7 +80,8 @@ function actionLabel(type) {
 export default function EventDetailPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -94,10 +93,31 @@ export default function EventDetailPage() {
   const [sessionEditing, setSessionEditing] = useState(null);
   const [speakerDraft, setSpeakerDraft] = useState({ name: "", designation: "", organization: "" });
   const [speakerEditing, setSpeakerEditing] = useState(null);
-  const [assignmentDraft, setAssignmentDraft] = useState({ userId: "", assignmentType: "EVENT_ORGANIZER" });
+  const [assignmentDraft, setAssignmentDraft] = useState({ assignmentType: "EVENT_ORGANIZER" });
+  const [selectedAssignee, setSelectedAssignee] = useState(null);
   const [windowOpen, setWindowOpen] = useState(false);
   const [windowDraft, setWindowDraft] = useState({ open: "", close: "" });
   const [windowError, setWindowError] = useState(null);
+  const [visibilityOpen, setVisibilityOpen] = useState(false);
+  const [visibilityDraft, setVisibilityDraft] = useState("PRIVATE");
+  const [visibilityError, setVisibilityError] = useState(null);
+
+  const saveVisibility = useMutation({
+    mutationFn: () => updateEvent(eventId, { visibility: visibilityDraft }),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.event(eventId) });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      setVisibilityOpen(false);
+      setVisibilityError(null);
+      if (["PENDING_HOD_APPROVAL", "PENDING_SUPER_ADMIN_APPROVAL"].includes(updated?.status)) {
+        toast.ok("Visibility saved", "Changing visibility re-opened approval for this event.");
+      } else {
+        toast.ok("Visibility updated");
+      }
+    },
+    onError: (mutationError) => setVisibilityError(describeError(mutationError)),
+  });
 
   const saveWindow = useMutation({
     mutationFn: () =>
@@ -144,19 +164,7 @@ export default function EventDetailPage() {
   const assignmentsQuery = useAuthedQuery({
     queryKey: queryKeys.assignments(eventId),
     queryFn: () => listAssignments(eventId),
-    enabled: Boolean(eventId) && Boolean(event) && can("event:assign_staff"),
-  });
-
-  // `GET /users` is guarded by `user:read_dept`. An assignment-only actor can
-  // hold `event:assign_staff` without it, so the picker is only rendered when
-  // the listing will actually answer.
-  const canReadUsers = can("user:read_dept");
-
-  const usersQuery = useAuthedQuery({
-    queryKey: queryKeys.users({ limit: 100, forAssignment: true }),
-    queryFn: () => listUsers({ limit: 100 }),
-    enabled: can("event:assign_staff") && canReadUsers,
-    staleTime: 300_000,
+    enabled: Boolean(eventId) && Boolean(event) && canForEvent("event:assign_staff", event.id, event.departmentId),
   });
 
   const lifecycle = useMutation({
@@ -164,6 +172,10 @@ export default function EventDetailPage() {
       switch (type) {
         case "submit":
           return submitEvent(eventId);
+        case "hod_approve":
+          return hodApproveEvent(eventId, note.trim() || undefined);
+        case "hod_reject":
+          return hodRejectEvent(eventId, reason.trim());
         case "approve":
           return approveEvent(eventId, note.trim() || undefined);
         case "reject":
@@ -189,7 +201,13 @@ export default function EventDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["events"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
-    onError: (mutationError) => toast.error("Action failed", describeError(mutationError)),
+    onError: (mutationError) => {
+      queryClient.invalidateQueries({ queryKey: ["event", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["venues"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      toast.error("Action failed", describeError(mutationError));
+    },
   });
 
   const addSession = useMutation({
@@ -236,15 +254,19 @@ export default function EventDetailPage() {
   });
 
   const addAssignment = useMutation({
-    mutationFn: () =>
+    mutationFn: ({ user, assignmentType }) =>
       createAssignment(eventId, {
-        userId: assignmentDraft.userId,
-        assignmentType: assignmentDraft.assignmentType,
+        userId: user.id,
+        assignmentType,
       }),
-    onSuccess: () => {
-      toast.ok("Staff assigned");
-      setAssignmentDraft({ userId: "", assignmentType: "EVENT_ORGANIZER" });
+    onSuccess: (_result, variables) => {
+      toast.ok(
+        "Role assigned",
+        `${variables.user.fullName} · ${assignmentTypeLabel(variables.assignmentType)}`,
+      );
+      setSelectedAssignee(null);
       queryClient.invalidateQueries({ queryKey: queryKeys.assignments(eventId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.myAssignments });
     },
     onError: (mutationError) =>
       toast.error("Could not assign staff", describeError(mutationError)),
@@ -266,11 +288,16 @@ export default function EventDetailPage() {
     );
   }
 
-  const actions = eventActions(event, can);
+  const canEvent = (key) => canForEvent(key, event.id, event.departmentId);
+  const actions = eventActions(event, canEvent, undefined, me?.id);
   const isTourEvent =
     event.category?.slug === "department-tour" || event.category?.name === "Department Tour";
 
-  const needsInput = ["reject", "cancel", "approve"].includes(action?.type ?? "");
+  const needsInput = ["reject", "cancel", "approve", "hod_approve", "hod_reject"].includes(
+    action?.type ?? "",
+  );
+  const isRejectAction = ["reject", "hod_reject"].includes(action?.type ?? "");
+  const isNoteAction = ["approve", "hod_approve"].includes(action?.type ?? "");
 
   return (
     <>
@@ -289,6 +316,19 @@ export default function EventDetailPage() {
         }
         actions={
           <>
+            {actions.edit ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setVisibilityDraft(event.visibility ?? "PRIVATE");
+                  setVisibilityError(null);
+                  setVisibilityOpen(true);
+                }}
+              >
+                <Icon name="eye" size={15} />
+                Visibility: {event.visibility === "PUBLIC" ? "Public" : "Private"}
+              </Button>
+            ) : null}
             {actions.edit ? (
               <Link className="btn secondary" href={`/events/${event.id}/edit`}>
                 <Icon name="edit" size={15} />
@@ -315,6 +355,18 @@ export default function EventDetailPage() {
               <Button onClick={() => setAction({ type: "submit" })}>
                 <Icon name="send" size={15} />
                 Submit
+              </Button>
+            ) : null}
+            {actions.hodApprove ? (
+              <Button onClick={() => setAction({ type: "hod_approve" })}>
+                <Icon name="approve" size={15} />
+                HOD approve
+              </Button>
+            ) : null}
+            {actions.hodReject ? (
+              <Button variant="danger" onClick={() => setAction({ type: "hod_reject" })}>
+                <Icon name="reject" size={15} />
+                HOD reject
               </Button>
             ) : null}
             {actions.approve ? (
@@ -356,6 +408,30 @@ export default function EventDetailPage() {
           </>
         }
       />
+
+      {event.status === "APPROVED" ? (
+        <div className={`banner ${event.visibility === "PUBLIC" ? "info" : "warn"}`} style={{ marginBottom: 12 }}>
+          <Icon name={event.visibility === "PUBLIC" ? "info" : "alert"} size={15} />
+          <span>
+            This event is approved but not published yet.
+            {event.visibility === "PUBLIC"
+              ? actions.publish
+                ? " Publish it to make it live and visible to participants."
+                : " An HOD, Admin or Super Admin must publish it to make it live and visible to participants."
+              : " Its visibility is Private, so it is not visible to participants. Change visibility to Public, then publish it (editing visibility re-opens approval)."}
+          </span>
+        </div>
+      ) : null}
+      {event.status === "PUBLISHED" && event.visibility !== "PUBLIC" ? (
+        <div className="banner warn" style={{ marginBottom: 12 }}>
+          <Icon name="alert" size={15} />
+          <span>
+            This event is published as Private, so it is not visible to participants. Change its
+            visibility to Public to expose it to participants (critical edits may re-open
+            approval and require publishing again).
+          </span>
+        </div>
+      ) : null}
 
       <EventTabs eventId={event.id} isTour={isTourEvent} />
 
@@ -425,7 +501,6 @@ export default function EventDetailPage() {
                 {formatNumber(event.registeredCount)} registered
                 {event.capacity ? ` of ${formatNumber(event.capacity)}` : ""} ·{" "}
                 {event.requiresApproval ? "registrations need approval" : "auto-confirmed when free"}
-                {event.allowWaitlist ? " · waiting list enabled" : ""}
               </p>
             </div>
           </Card>
@@ -448,7 +523,7 @@ export default function EventDetailPage() {
                 endAt: toDateTimeInput(session.endAt),
               });
             }}
-            canManage={can("event:update")}
+            canManage={canEvent("event:update")}
             onDelete={(sessionId) =>
               deleteSession(event.id, sessionId)
                 .then(() => {
@@ -477,7 +552,7 @@ export default function EventDetailPage() {
                 organization: speaker.organization ?? "",
               });
             }}
-            canManage={can("event:update")}
+            canManage={canEvent("event:update")}
             onDelete={(speakerId) =>
               deleteSpeaker(event.id, speakerId)
                 .then(() => {
@@ -529,113 +604,175 @@ export default function EventDetailPage() {
             )}
           </Card>
 
-          {can("event:assign_staff") ? (
-            <Card>
-              <div className="card-h">
-                <div>
-                  <div className="t-card">Staff assignments</div>
-                  <div className="sub">Operational rights are scoped to this event only.</div>
-                </div>
-              </div>
-
-              {assignmentsQuery.data?.length ? (
-                <div className="col g6">
-                  {assignmentsQuery.data.map((assignment) => (
-                    <div className="row between panel" key={assignment.id}>
-                      <div>
-                        <div className="t-sm strong">
-                          {assignment.user?.fullName ?? assignment.userId?.slice(0, 8)}
-                        </div>
-                        <div className="t-cap muted">
-                          {formatTitle(assignment.assignmentType)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn ghost s"
-                        onClick={() =>
-                          deleteAssignment(event.id, assignment.id)
-                            .then(() => {
-                              toast.ok("Assignment removed");
-                              queryClient.invalidateQueries({
-                                queryKey: queryKeys.assignments(event.id),
-                              });
-                            })
-                            .catch((deleteError) =>
-                              toast.error("Could not remove", describeError(deleteError)),
-                            )
-                        }
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="t-cap muted">No staff assigned yet.</p>
-              )}
-
-              {canReadUsers ? (
-                <div className="col g8 mt12">
-                  <Field label="Person" htmlFor="assignment-user">
-                    <Select
-                      id="assignment-user"
-                      value={assignmentDraft.userId}
-                      onChange={(changeEvent) =>
-                        setAssignmentDraft((current) => ({
-                          ...current,
-                          userId: changeEvent.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">Select a person…</option>
-                      {(usersQuery.data?.items ?? []).map((user) => (
-                        <option key={user.id} value={user.id}>
-                          {user.fullName}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="Assignment" htmlFor="assignment-type">
-                    <Select
-                      id="assignment-type"
-                      value={assignmentDraft.assignmentType}
-                      onChange={(changeEvent) =>
-                        setAssignmentDraft((current) => ({
-                          ...current,
-                          assignmentType: changeEvent.target.value,
-                        }))
-                      }
-                    >
-                      {ASSIGNMENT_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {formatTitle(type)}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Button
-                    size="s"
-                    variant="secondary"
-                    disabled={!assignmentDraft.userId}
-                    loading={addAssignment.isPending}
-                    onClick={() => addAssignment.mutate()}
-                  >
-                    <Icon name="plus" size={13} />
-                    Assign staff
-                  </Button>
-                </div>
-              ) : (
-                <p className="t-cap muted mt12">
-                  The person picker needs <span className="mono">user:read_dept</span>, which this
-                  account does not hold. Ask an administrator to grant it, or assign staff from an
-                  account that has it.
-                </p>
-              )}
-            </Card>
-          ) : null}
         </div>
       </div>
+
+      {canEvent("event:assign_staff") ? (
+        <Card className="mt16">
+          <div className="card-h">
+            <div>
+              <div className="t-card">Staff assignments</div>
+              <div className="sub">
+                Assign event roles to faculty and students across departments. Search by name,
+                student ID, employee ID, email or contact no.
+              </div>
+            </div>
+            {assignmentsQuery.data?.length ? (
+              <Badge tone="brand">{assignmentsQuery.data.length} assigned</Badge>
+            ) : null}
+          </div>
+
+          {assignmentsQuery.isPending ? (
+            <SkeletonText lines={3} />
+          ) : assignmentsQuery.error ? (
+            <ErrorState
+              error={assignmentsQuery.error}
+              onRetry={() => assignmentsQuery.refetch()}
+            />
+          ) : assignmentsQuery.data?.length ? (
+            <div className="grid g-2">
+              {assignmentsQuery.data.map((assignment) => (
+                <div className="row between panel" key={assignment.id}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="t-sm strong">
+                      {assignment.user?.fullName ?? assignment.userId?.slice(0, 8)}
+                    </div>
+                    <div className="t-cap muted">
+                      {assignment.customRole?.name
+                        ? assignment.customRole.name
+                        : assignmentTypeLabel(assignment.assignmentType)}
+                      {assignment.user?.department
+                        ? ` · ${assignment.user.department.code}`
+                        : ""}
+                      {assignment.user?.studentId
+                        ? ` · ${assignment.user.studentId}`
+                        : assignment.user?.employeeId
+                          ? ` · ${assignment.user.employeeId}`
+                          : ""}
+                    </div>
+                    {assignment.user?.email || assignment.user?.phone ? (
+                      <div className="t-cap muted ell">
+                        {[assignment.user?.email, assignment.user?.phone]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn ghost s"
+                    onClick={() =>
+                      deleteAssignment(event.id, assignment.id)
+                        .then(() => {
+                          toast.ok("Assignment removed");
+                          queryClient.invalidateQueries({
+                            queryKey: queryKeys.assignments(event.id),
+                          });
+                          queryClient.invalidateQueries({ queryKey: queryKeys.myAssignments });
+                        })
+                        .catch((deleteError) =>
+                          toast.error("Could not remove", describeError(deleteError)),
+                        )
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="t-cap muted">No staff assigned yet.</p>
+          )}
+
+          <div className="panel mt12 col g10">
+            <div>
+              <div className="t-sm strong">Assign a new role</div>
+              <div className="t-cap muted">
+                Pick a person first, then choose the role they will handle for this event.
+              </div>
+            </div>
+
+            <StaffAssignmentPicker
+              eventId={event.id}
+              value={selectedAssignee}
+              onChange={setSelectedAssignee}
+            />
+
+            {selectedAssignee ? (
+              <div
+                className="row between wrap g8"
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  background: "var(--brand-wash)",
+                }}
+              >
+                <span className="row g8" style={{ minWidth: 0 }}>
+                  <span className="av">{initials(selectedAssignee.fullName)}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span className="t-sm strong ell" style={{ display: "block" }}>
+                      {selectedAssignee.fullName}
+                    </span>
+                    <span className="t-cap muted ell" style={{ display: "block" }}>
+                      {[
+                        selectedAssignee.department?.code,
+                        selectedAssignee.studentId ?? selectedAssignee.employeeId,
+                        selectedAssignee.email,
+                        selectedAssignee.phone,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "Selected"}
+                    </span>
+                  </span>
+                </span>
+                <Button variant="ghost" size="s" onClick={() => setSelectedAssignee(null)}>
+                  Clear
+                </Button>
+              </div>
+            ) : null}
+
+            <div className="row between wrap g10" style={{ alignItems: "flex-end" }}>
+              <div style={{ flex: "1 1 260px" }}>
+                <Field label="Event role" htmlFor="assignment-type">
+                  <Select
+                    id="assignment-type"
+                    value={assignmentDraft.assignmentType}
+                    onChange={(changeEvent) =>
+                      setAssignmentDraft((current) => ({
+                        ...current,
+                        assignmentType: changeEvent.target.value,
+                      }))
+                    }
+                  >
+                    {ASSIGNMENT_TYPE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+              <Button
+                variant="primary"
+                disabled={!selectedAssignee}
+                loading={addAssignment.isPending}
+                onClick={() =>
+                  addAssignment.mutate({
+                    user: selectedAssignee,
+                    assignmentType: assignmentDraft.assignmentType,
+                  })
+                }
+              >
+                <Icon name="plus" size={15} />
+                Assign role
+              </Button>
+            </div>
+            <p className="t-cap muted" style={{ margin: 0 }}>
+              They receive an in-app notification and access to the matching event pages.
+            </p>
+          </div>
+        </Card>
+      ) : null}
 
       <ConfirmDialog
         open={Boolean(action) && !needsInput}
@@ -659,8 +796,9 @@ export default function EventDetailPage() {
               Cancel
             </Button>
             <Button
-              variant={action?.type === "reject" ? "danger" : "primary"}
+              variant={isRejectAction ? "danger" : "primary"}
               loading={lifecycle.isPending}
+              disabled={!isNoteAction && reason.trim().length < 5}
               onClick={() => lifecycle.mutate({ type: action.type })}
             >
               Confirm
@@ -668,7 +806,7 @@ export default function EventDetailPage() {
           </>
         }
       >
-        {action?.type === "approve" ? (
+        {isNoteAction ? (
           <Field label="Note (optional)" htmlFor="approve-note">
             <Textarea
               id="approve-note"
@@ -687,6 +825,57 @@ export default function EventDetailPage() {
             />
           </Field>
         )}
+      </Dialog>
+
+      <Dialog
+        open={visibilityOpen}
+        onClose={() => setVisibilityOpen(false)}
+        title="Event visibility"
+        description="Public events are visible to participants after approval and publishing. Private events are staff-only."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setVisibilityOpen(false)}
+              disabled={saveVisibility.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              loading={saveVisibility.isPending}
+              disabled={visibilityDraft === event.visibility}
+              onClick={() => saveVisibility.mutate()}
+            >
+              Save visibility
+            </Button>
+          </>
+        }
+      >
+        {visibilityError ? (
+          <div className="banner bad" role="alert" style={{ marginBottom: 12 }}>
+            <Icon name="alert" size={15} />
+            <span>{visibilityError}</span>
+          </div>
+        ) : null}
+        <Field label="Visibility" htmlFor="event-visibility-quick">
+          <Select
+            id="event-visibility-quick"
+            value={visibilityDraft}
+            onChange={(changeEvent) => setVisibilityDraft(changeEvent.target.value)}
+          >
+            <option value="PUBLIC">Public (visible to participants)</option>
+            <option value="PRIVATE">Private (staff only)</option>
+          </Select>
+        </Field>
+        {["APPROVED", "PUBLISHED"].includes(event.status) ? (
+          <div className="banner warn" style={{ marginTop: 12 }}>
+            <Icon name="alert" size={15} />
+            <span>
+              Changing visibility on an approved or published event re-opens approval. After it is
+              approved again, publish it to make it live.
+            </span>
+          </div>
+        ) : null}
       </Dialog>
 
       <Dialog

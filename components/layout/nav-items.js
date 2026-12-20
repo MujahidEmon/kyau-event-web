@@ -2,19 +2,25 @@ export const NAV_GROUPS = [
   {
     label: "Work",
     items: [
-      { label: "Discover", href: "/discover", icon: "search" },
       { label: "Dashboard", href: "/dashboard", icon: "overview", match: "exact" },
+      {
+        label: "Approvals",
+        href: "/approvals",
+        icon: "approve",
+        any: ["event:approve", "event:hod_approve"],
+      },
+      { label: "My roles", href: "/my-roles", icon: "shield" },
       {
         label: "Events",
         href: "/events",
         icon: "events",
-        any: ["event:read_dept", "event:read_assigned", "event:create"],
+        any: ["event:read_dept", "event:read_any", "event:read_assigned", "event:create"],
       },
       {
         label: "Registrations",
         href: "/registrations",
         icon: "registrations",
-        any: ["registration:read_dept", "registration:read_assigned", "registration:read_self"],
+        any: ["registration:read_dept", "registration:read_assigned"],
       },
       {
         label: "Payments",
@@ -39,7 +45,7 @@ export const NAV_GROUPS = [
   {
     label: "Programs",
     items: [
-      { label: "Venues", href: "/venues", icon: "building", any: ["venue:read"] },
+      { label: "Venues", href: "/venues", icon: "building", any: ["venue:manage"] },
       {
         label: "Certificates",
         href: "/certificates",
@@ -71,9 +77,20 @@ export const NAV_GROUPS = [
 ];
 
 export const MOBILE_TABS = [
-  { label: "Discover", href: "/discover", icon: "search" },
   { label: "Home", href: "/dashboard", icon: "overview", match: "exact" },
+  {
+    label: "Events",
+    href: "/events",
+    icon: "events",
+    any: ["event:read_dept", "event:read_any", "event:read_assigned", "event:create"],
+  },
   { label: "New", href: "/events/new", icon: "plus", any: ["event:create"], mid: true },
+  {
+    label: "Registrations",
+    href: "/registrations",
+    icon: "registrations",
+    any: ["registration:read_dept", "registration:read_assigned"],
+  },
   {
     label: "Payments",
     href: "/payments",
@@ -94,6 +111,18 @@ export function isActivePath(pathname, item) {
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
-export function visibleNavItems(items, canAny) {
-  return items.filter((item) => !item.any || canAny(item.any));
+/** The three management areas a Super Admin console exposes. */
+export const SUPER_ADMIN_NAV_HREFS = new Set([
+  "/dashboard",
+  "/approvals",
+  "/venues",
+  "/departments",
+]);
+
+export function visibleNavItems(items, canAny, { superAdmin = false } = {}) {
+  return items.filter((item) => {
+    if (item.any && !canAny(item.any)) return false;
+    if (superAdmin) return SUPER_ADMIN_NAV_HREFS.has(item.href);
+    return true;
+  });
 }

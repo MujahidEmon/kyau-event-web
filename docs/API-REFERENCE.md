@@ -55,7 +55,9 @@ route-level key; services additionally enforce object-level scope and may return
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | GET | `/users/me` | self | Own profile. |
-| PATCH | `/users/me` | self | Allow-list `{ fullName?, phone? }`. |
+| GET | `/users/me/assignments` | self | Own event assignments with event summary, role source and effective permissions. |
+| GET | `/roles` | `user:assign_role` (global) | Role catalog (`id`, `name`, `scopeType`, `description`) for role assignment. |
+| PATCH | `/users/me` | self | Allow-list `{ fullName?, email?, phone? }` — `phone` is the updateable contact no. |
 | GET | `/users` | `user:read_dept` | Filters `departmentId`, `role`, `status`, `q`. Dept Admin forced to own department; foreign `departmentId` → 403. |
 | POST | `/users` | `user:create` (global) | Every `POST /users` or role grant/revoke by a non-Super-Admin returns `403`. Returns `initialPassword` **once**. Body `{ fullName, email?/studentId?, phone?, departmentId?, roleIds? }`. |
 | GET | `/users/{id}` | `user:read_dept` | Out-of-department → 404. |
@@ -84,16 +86,18 @@ route-level key; services additionally enforce object-level scope and may return
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/events` | Public | Always `PUBLISHED` + `PUBLIC`. Filters `q`, `categoryId`, `departmentId`, `startAfter`, `startBefore`, `availability=has_capacity`. Sort: `startAt`, `createdAt`, `title`, `publishedAt`. |
+| GET | `/events` | Public | Always `PUBLISHED` + `PUBLIC`. Filters `q`, `categoryId`, `departmentId`, `startAfter`, `startBefore`, `endsAfter`, `availability=has_capacity`. Sort: `startAt`, `createdAt`, `title`, `publishedAt`. |
 | GET | `/events/manage/list` | `event:read_dept` | Scoped management list (department ∪ assignments). Must be called instead of `/events` for staff. Filters as above plus `status`, `visibility`. Default sort `-createdAt`. |
 | GET | `/events/{id}` | Public/optional | Public if `PUBLISHED` + `PUBLIC`; otherwise scoped. Public response omits `createdById`, `approvedById`, `approvedAt`; always includes `derivedState`. |
 | GET | `/events/{id}/status-history` | `event:read_dept` or `event:read_assigned` | Paginated, chronological, includes actor. |
 | POST | `/events` | `event:create` | Creates `DRAFT`. Body in §4.1. |
 | PATCH | `/events/{id}` | `event:update` | Editable while `DRAFT`/`REJECTED`/`APPROVED`/`PUBLISHED`. `startAt`/`endAt`/`capacity`/`registrationCloseAt` locked once `registeredCount > 0` (`422 event_locked_after_registrations`). Cannot move department. |
-| POST | `/events/{id}/submit` | `event:submit` | DRAFT/REJECTED → SUBMITTED. |
+| POST | `/events/{id}/submit` | `event:submit` | DRAFT/REJECTED → PENDING_HOD_APPROVAL (faculty), PENDING_SUPER_ADMIN_APPROVAL (HOD/Admin), or APPROVED (Super Admin). |
+| POST | `/events/{id}/hod-approve` | `event:hod_approve` | Body `{ note? }`. PENDING_HOD_APPROVAL → PENDING_SUPER_ADMIN_APPROVAL. |
+| POST | `/events/{id}/hod-reject` | `event:hod_reject` | Body `{ reason }` (5–500). PENDING_HOD_APPROVAL → REJECTED. |
 | POST | `/events/{id}/approve` | `event:approve` | Body `{ note? }`. Super Admin only today. |
 | POST | `/events/{id}/reject` | `event:reject` | Body `{ reason }` (5–500). Super Admin only today. |
-| POST | `/events/{id}/publish` | `event:publish` | Requires title, description, location, future `endAt`; managed venue must be approved. |
+| POST | `/events/{id}/publish` | `event:publish` | Requires title, description, location, future `endAt`. A managed venue is booked automatically when the event is approved; no separate venue approval is required. |
 | POST | `/events/{id}/cancel` | `event:cancel` | Body `{ reason }` (5–500). Revokes tickets, cancels active registrations, notifies participants. |
 | POST | `/events/{id}/complete` | `event:complete` | Only when `now >= endAt`. |
 | POST | `/events/{id}/archive` | `event:archive` | From COMPLETED/CANCELLED. |
@@ -137,7 +141,7 @@ route-level key; services additionally enforce object-level scope and may return
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/events/{eventId}/payment-config` | `payment:configure` or `payment:read_assigned` | 404 outside scope. |
+| GET | `/events/{eventId}/payment-config` | `payment:configure`, `payment:read_assigned`, or `payment:submit_self` (actively registered participant) | 404 outside scope. Participants only see instructions for events they are registered in. |
 | PUT | `/events/{eventId}/payment-config` | `payment:configure` | Upsert. Paid requires `feeAmount > 0`; free requires `0`; BDT only. |
 | POST | `/events/{eventId}/payment-config/method-accounts` | `payment:configure` | Upsert per method: `{ method, receiverAccount, accountType?, isEnabled?, instructions? }`. |
 | DELETE | `/payment-configs/{configId}/method-accounts/{accountId}` | `payment:configure` | `204`. |
@@ -163,7 +167,8 @@ route-level key; services additionally enforce object-level scope and may return
 | POST | `/tickets/{ticketId}/reissue` | `event:update` | Revokes current, issues new, preserves chain. |
 | POST | `/events/{eventId}/attendance/check-in` | `attendance:checkin` | `{ token }`; SCANNER/ORGANIZER assigned to this event. |
 | POST | `/events/{eventId}/attendance/manual` | `attendance:manual_checkin` | `{ registrationId, reason }` (5–300). |
-| GET | `/events/{eventId}/attendance` | `attendance:read_assigned` | Filters `method`, `q`; paginated. |
+| GET | `/events/{eventId}/attendance` | `attendance:read_assigned` | Filters `method`, `q` (name search only when the caller may see names); paginated. |
+| GET | `/events/{eventId}/attendance/lookup` | `attendance:manual_checkin` | Minimal participant lookup for manual check-in (`q` name/studentId, `limit` ≤ 50). |
 | POST | `/attendance/{id}/corrections` | `attendance:correct` | `{ correctionType: "UNDO"\|"REINSTATE"\|"EDIT", reason }`. |
 | GET | `/attendance/me` | Bearer (self) | Own attendance history. |
 
@@ -199,7 +204,7 @@ route-level key; services additionally enforce object-level scope and may return
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/venues` | `venue:read` | Any authenticated user. Filters `q`, `departmentId`, `status`, `availableFrom`, `availableTo`. Rows include `booked`, `nextBooking`. |
+| GET | `/venues` | `venue:read` | Any authenticated user. Filters `q`, `departmentId`, `status`, `availableFrom`, `availableTo`. Rows include `booked`, `nextBooking` derived from events approved/published with that venue. |
 | GET | `/venues/availability` | `venue:read` | Required `venueId`, `from`, `to`; returns availability + conflicting booking. |
 | GET | `/venues/{id}` | `venue:read` | — |
 | GET | `/venues/{id}/schedule` | `venue:read` | Upcoming APPROVED bookings. |
@@ -608,7 +613,6 @@ responses, `createdById`, `approvedById`, `approvedAt`. Every response adds:
 8. **Empty scope**: students get `scope: "NONE"` on `/dashboard`; render empty
    cards rather than an error state.
 
-9. **No role catalogue endpoint**: `POST /users/{id}/roles` takes a `roleId`, but
-   no route exposes the list of roles. A client can therefore revoke an assigned
-   role (the id comes back on the user) but cannot discover an id to grant one.
-   Do not hard-code seeded role ids.
+9. **Role catalogue** — `GET /roles` lists seeded roles with ids and scopes for
+   Super Admins holding `user:assign_role`. Clients discover role ids from that
+   endpoint; do not hard-code seeded role ids.

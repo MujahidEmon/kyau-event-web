@@ -116,7 +116,9 @@ export function AuthProvider({ children }) {
   );
 
   const logout = useCallback(async () => {
-    const refreshToken = tokenStore.getRefreshToken();
+    // Invalidate in-flight refreshes immediately, then revoke server-side with
+    // the still-in-memory access token.
+    const { refreshToken } = tokenStore.beginLogout();
     try {
       if (refreshToken) await logoutRequest(refreshToken);
     } catch {
@@ -161,14 +163,31 @@ export function useAuth() {
 export function usePermissions() {
   const { me } = useAuth();
   const permissions = me?.permissions ?? EMPTY_PERMISSIONS;
+  const scopes = me?.scopes ?? null;
 
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const can = (key) => hasPermission(permissions, key);
+    const canAny = (keys) => hasAnyPermission(permissions, keys);
+    const canAll = (keys) => hasAllPermissions(permissions, keys);
+    const canForEvent = (key, eventId, departmentId) => {
+      if (!key) return false;
+      if (!scopes) return hasPermission(permissions, key);
+      if (hasPermission(scopes.global ?? [], key)) return true;
+      if (eventId && hasPermission(scopes.events?.[eventId] ?? [], key)) return true;
+      if (departmentId && hasPermission(scopes.departments?.[departmentId] ?? [], key)) return true;
+      return false;
+    };
+    const canAnyForEvent = (keys, eventId, departmentId) =>
+      Array.isArray(keys) && keys.some((key) => canForEvent(key, eventId, departmentId));
+
+    return {
       permissions,
-      can: (key) => hasPermission(permissions, key),
-      canAny: (keys) => hasAnyPermission(permissions, keys),
-      canAll: (keys) => hasAllPermissions(permissions, keys),
-    }),
-    [permissions],
-  );
+      scopes,
+      can,
+      canAny,
+      canAll,
+      canForEvent,
+      canAnyForEvent,
+    };
+  }, [permissions, scopes]);
 }

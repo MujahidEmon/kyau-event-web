@@ -4,6 +4,7 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { usePathname } from "next/navigation";
 import { usePermissions } from "@/lib/auth-context";
+import { isSuperAdminCapability } from "@/lib/roles";
 import { Crest, Icon } from "@/components/ui/icons";
 import { SPRING } from "@/lib/motion";
 import { NotificationBell } from "./notification-bell";
@@ -12,7 +13,7 @@ import { isActivePath, MOBILE_TABS, visibleNavItems } from "./nav-items";
 export function Topbar() {
   return (
     <header className="topbar">
-      <Link className="topbar-brand" href="/discover" aria-label="KYAU Events discover">
+      <Link className="topbar-brand" href="/dashboard" aria-label="KYAU Events dashboard">
         <span className="crest">
           <Crest size={16} />
         </span>
@@ -31,8 +32,9 @@ export function DrawerScrim({ onClose }) {
 
 export function TabBar({ onMore, drawerOpen = false }) {
   const pathname = usePathname();
-  const { canAny } = usePermissions();
-  const tabs = visibleNavItems(MOBILE_TABS, canAny);
+  const { can, canAny } = usePermissions();
+  const superAdmin = isSuperAdminCapability(can);
+  const tabs = visibleNavItems(MOBILE_TABS, canAny, { superAdmin });
 
   return (
     <nav className="tabbar" aria-label="Primary">

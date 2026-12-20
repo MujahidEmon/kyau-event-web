@@ -1,6 +1,6 @@
 "use client";
 
-import { keepPreviousData } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
@@ -13,10 +13,12 @@ import { Icon } from "@/components/ui/icons";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { EmptyState, ErrorState } from "@/components/ui/state";
+import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { listManagedEvents } from "@/lib/api/events";
+import { listManagedEvents, publishEvent } from "@/lib/api/events";
 import { usePermissions } from "@/lib/auth-context";
+import { describeError, toApiError } from "@/lib/errors";
 import { formatDate, formatEnum } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
@@ -25,7 +27,10 @@ const STATUSES = [
   { value: "", label: "All" },
   { value: "DRAFT", label: "Draft" },
   { value: "SUBMITTED", label: "Submitted" },
+  { value: "PENDING_HOD_APPROVAL", label: "HOD review" },
+  { value: "PENDING_SUPER_ADMIN_APPROVAL", label: "Final review" },
   { value: "APPROVED", label: "Approved" },
+  { value: "REJECTED", label: "Rejected" },
   { value: "PUBLISHED", label: "Published" },
   { value: "CANCELLED", label: "Cancelled" },
   { value: "COMPLETED", label: "Completed" },
@@ -33,7 +38,9 @@ const STATUSES = [
 ];
 
 export default function EventsPage() {
-  const { can } = usePermissions();
+  const { can, canForEvent } = usePermissions();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search);
@@ -45,6 +52,30 @@ export default function EventsPage() {
     queryKey: queryKeys.events("manage", filters),
     queryFn: () => listManagedEvents(filters),
     placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+  });
+
+  const publish = useMutation({
+    mutationFn: (id) => publishEvent(id),
+    onSuccess: () => {
+      toast.ok("Event published");
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["venues"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (mutationError) => {
+      const apiError = toApiError(mutationError);
+      // The row can be stale (e.g. another admin/session already changed the
+      // status). Refresh immediately instead of leaving a dead Publish button.
+      queryClient.invalidateQueries({ queryKey: ["events"] });
+      queryClient.invalidateQueries({ queryKey: ["venues"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      if (apiError.code === "invalid_transition") {
+        toast.warn("Event status changed", "The list was refreshed with the latest state.");
+        return;
+      }
+      toast.error("Could not publish", describeError(mutationError));
+    },
   });
 
   const columns = [
@@ -74,6 +105,11 @@ export default function EventsPage() {
       render: (row) => (
         <div className="col g4">
           <StatusBadge status={row.status} />
+          {row.visibility !== "PUBLIC" ? (
+            <span className="t-cap" style={{ color: "var(--warn-ink)" }}>
+              private — hidden from public
+            </span>
+          ) : null}
           {row.derivedState?.registrationOpen ? (
             <span className="t-cap" style={{ color: "var(--brand-strong)" }}>
               registration open
@@ -104,6 +140,16 @@ export default function EventsPage() {
       className: "act",
       render: (row) => (
         <div className="rowact">
+          {canForEvent("event:publish", row.id, row.departmentId) && row.status === "APPROVED" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={publish.isPending && publish.variables === row.id}
+              onClick={() => publish.mutate(row.id)}
+            >
+              Publish
+            </Button>
+          ) : null}
           <Link className="btn secondary s" href={`/events/${row.id}`}>
             Open
           </Link>

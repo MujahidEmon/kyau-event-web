@@ -54,9 +54,13 @@ export function VerifyCertificate() {
           </div>
         ) : (
           <>
-            <div className="banner ok" style={{ marginBottom: 12 }}>
-              <Icon name="check" size={15} />
-              <span>This certificate is valid.</span>
+            <div className={`banner ${data?.valid === false || data?.status === "REVOKED" ? "bad" : "ok"}`} style={{ marginBottom: 12 }}>
+              <Icon name={data?.valid === false || data?.status === "REVOKED" ? "alert" : "check"} size={15} />
+              <span>
+                {data?.valid === false || data?.status === "REVOKED"
+                  ? "This certificate has been revoked and is no longer valid."
+                  : "This certificate is valid."}
+              </span>
             </div>
             <div className="col g1">
               <div className="kv">
@@ -83,8 +87,8 @@ export function VerifyCertificate() {
           Verification discloses only what is needed to confirm authenticity.
         </p>
 
-        <Link className="btn secondary" href="/" style={{ marginTop: 14, width: "100%" }}>
-          KYAU Events
+        <Link className="btn secondary" href="/login" style={{ marginTop: 14, width: "100%" }}>
+          KYAU Events sign in
         </Link>
       </div>
     </main>

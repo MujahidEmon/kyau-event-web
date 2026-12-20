@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
 import { PageHeader } from "@/components/layout/page-header";
+import { PaymentReviewDialog } from "@/components/payments/payment-review-dialog";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,19 +16,19 @@ import { Field, Textarea } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
 import { Icon } from "@/components/ui/icons";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
-import { EmptyState, ErrorState } from "@/components/ui/state";
+import { AccessDenied, EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import { sendTicketEmail } from "@/lib/api/attendance";
 import { getEvent } from "@/lib/api/events";
 import {
   approveRegistration,
   downloadParticipantsCsv,
   listEventRegistrations,
   rejectRegistration,
-  waitlistRegistration,
 } from "@/lib/api/registrations";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { saveBlob } from "@/lib/download";
 import { describeError } from "@/lib/errors";
 import { formatDate, formatEnum } from "@/lib/format";
@@ -38,7 +39,6 @@ const STATUSES = [
   { value: "", label: "All" },
   { value: "PENDING", label: "Pending" },
   { value: "APPROVED", label: "Approved" },
-  { value: "WAITLISTED", label: "Waitlisted" },
   { value: "CONFIRMED", label: "Confirmed" },
   { value: "REJECTED", label: "Rejected" },
   { value: "CANCELLED", label: "Cancelled" },
@@ -52,13 +52,13 @@ const PAYMENT_STATUSES = [
   "REJECTED",
   "RESUBMISSION_REQUIRED",
   "WAIVED",
-  "REFUNDED",
 ];
 
 export default function EventRegistrationsPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { can } = usePermissions();
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
 
@@ -69,12 +69,25 @@ export default function EventRegistrationsPage() {
   const [paymentStatus, setPaymentStatus] = useState("");
   const [rejecting, setRejecting] = useState(null);
   const [reason, setReason] = useState("");
+  const [reviewPaymentId, setReviewPaymentId] = useState(null);
+  const [sendingTicketId, setSendingTicketId] = useState(null);
 
   const eventQuery = useAuthedQuery({
     queryKey: queryKeys.event(eventId),
     queryFn: () => getEvent(eventId),
     enabled: Boolean(eventId),
   });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canApproveReg = canForEvent("registration:approve", eventId, departmentId);
+  const canRejectReg = canForEvent("registration:reject", eventId, departmentId);
+  const canExport = canForEvent("report:export", eventId, departmentId);
+  const canReadRegs =
+    canForEvent("registration:read_dept", eventId, departmentId) ||
+    canForEvent("registration:read_assigned", eventId, departmentId);
+  const canSendTicket =
+    canForEvent("event:update", eventId, departmentId) ||
+    canForEvent("payment:verify", eventId, departmentId) ||
+    canForEvent("registration:approve", eventId, departmentId);
 
   const filters = { page, limit: PAGE_SIZE, q: debouncedSearch, status, paymentStatus };
   const { data, isPending, error, refetch } = useAuthedQuery({
@@ -99,15 +112,6 @@ export default function EventRegistrationsPage() {
     onError: (mutationError) => toast.error("Could not approve", describeError(mutationError)),
   });
 
-  const waitlist = useMutation({
-    mutationFn: (id) => waitlistRegistration(id),
-    onSuccess: () => {
-      toast.ok("Moved to the waiting list");
-      invalidate();
-    },
-    onError: (mutationError) => toast.error("Could not waitlist", describeError(mutationError)),
-  });
-
   const reject = useMutation({
     mutationFn: () => rejectRegistration(rejecting.id, reason.trim()),
     onSuccess: () => {
@@ -119,8 +123,43 @@ export default function EventRegistrationsPage() {
     onError: (mutationError) => toast.error("Could not reject", describeError(mutationError)),
   });
 
+  const sendTicket = useMutation({
+    mutationFn: (registrationId) => sendTicketEmail(registrationId),
+    onMutate: (registrationId) => setSendingTicketId(registrationId),
+    onSuccess: (data) => {
+      if (data?.queued === false) {
+        toast.error("Could not send ticket", "Please try again in a moment.");
+        return;
+      }
+      if (!data?.providerConfigured) {
+        toast.warn(
+          "Email provider not configured",
+          "Add RESEND_API_KEY on the server to send ticket emails.",
+        );
+        return;
+      }
+      if (data?.status === "SENT") {
+        toast.ok("Ticket sent", "Ticket email sent to the participant.");
+        return;
+      }
+      if (data?.lastError) {
+        toast.error("Ticket email was not delivered", data.lastError);
+        return;
+      }
+      toast.ok("Ticket queued", "Delivery will be retried automatically if needed.");
+    },
+    onError: (mutationError) =>
+      toast.error("Could not send ticket", describeError(mutationError)),
+    onSettled: () => setSendingTicketId(null),
+  });
+
   const exportCsv = useMutation({
-    mutationFn: () => downloadParticipantsCsv(eventId, { status }),
+    mutationFn: () =>
+      downloadParticipantsCsv(eventId, {
+        status,
+        paymentStatus,
+        q: debouncedSearch,
+      }),
     onSuccess: ({ blob, truncated }) => {
       saveBlob(blob, `participants-${eventId.slice(0, 8)}.csv`);
       toast.ok("Export downloaded", truncated ? "The export was truncated at 10 000 rows." : "");
@@ -150,6 +189,32 @@ export default function EventRegistrationsPage() {
       render: (row) => <StatusBadge status={row.paymentStatus} />,
     },
     {
+      key: "paymentNote",
+      label: "Payment note / TXID",
+      render: (row) => {
+        const text =
+          row.latestPayment?.note || row.latestPayment?.referenceRaw || "";
+        if (!text) {
+          return <span className="t-cap muted">—</span>;
+        }
+        return (
+          <span
+            className="t-cap"
+            style={{
+              display: "block",
+              maxWidth: 200,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={text}
+          >
+            {text}
+          </span>
+        );
+      },
+    },
+    {
       key: "registeredAt",
       label: "Registered",
       className: "nowrap",
@@ -161,28 +226,47 @@ export default function EventRegistrationsPage() {
       className: "act",
       render: (row) => (
         <div className="rowact">
-          <Link className="btn ghost s" href={`/registrations/${row.id}`}>
+          <Link
+            className="btn ghost s"
+            href={`/registrations/${row.id}`}
+            target="_blank"
+            rel="noreferrer"
+          >
             Open
           </Link>
-          {can("registration:approve") && ["PENDING", "WAITLISTED"].includes(row.status) ? (
+          {row.latestPayment ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setReviewPaymentId(row.latestPayment.id)}
+            >
+              Details
+            </Button>
+          ) : null}
+          {canApproveReg && row.status === "PENDING" ? (
             <Button
               variant="secondary"
               size="sm"
               onClick={() => approve.mutate(row.id)}
               loading={approve.isPending}
             >
-              {row.status === "WAITLISTED" ? "Promote & approve" : "Approve"}
+              Approve
             </Button>
           ) : null}
-          {can("registration:waitlist") && ["PENDING", "APPROVED"].includes(row.status) ? (
-            <Button variant="ghost" size="sm" onClick={() => waitlist.mutate(row.id)}>
-              Waitlist
-            </Button>
-          ) : null}
-          {can("registration:reject") &&
-          ["PENDING", "APPROVED", "WAITLISTED", "CONFIRMED"].includes(row.status) ? (
+          {canRejectReg && row.status === "PENDING" ? (
             <Button variant="ghost" size="sm" onClick={() => setRejecting(row)}>
               Reject
+            </Button>
+          ) : null}
+          {canSendTicket && row.status === "CONFIRMED" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => sendTicket.mutate(row.id)}
+              loading={sendingTicketId === row.id}
+            >
+              <Icon name="send" size={13} />
+              Send Ticket
             </Button>
           ) : null}
         </div>
@@ -190,13 +274,24 @@ export default function EventRegistrationsPage() {
     },
   ];
 
+  if (!canReadRegs) {
+    return (
+      <div className="card">
+        <AccessDenied
+          title="Registrations are not available to you"
+          description="Registration review needs registration:read_dept or registration:read_assigned on this event."
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       <PageHeader
         title={eventQuery.data ? `Registrations · ${eventQuery.data.title}` : "Registrations"}
         description="Approving a paid registration does not confirm it until the payment is verified."
         actions={
-          can("report:export") ? (
+          canExport ? (
             <Button
               variant="secondary"
               onClick={() => exportCsv.mutate()}
@@ -316,6 +411,15 @@ export default function EventRegistrationsPage() {
           />
         </Field>
       </Dialog>
+
+      {reviewPaymentId ? (
+        <PaymentReviewDialog
+          key={reviewPaymentId}
+          submissionId={reviewPaymentId}
+          open
+          onClose={() => setReviewPaymentId(null)}
+        />
+      ) : null}
     </>
   );
 }

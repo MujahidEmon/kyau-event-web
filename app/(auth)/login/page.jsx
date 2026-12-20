@@ -18,8 +18,10 @@ export default function LoginPage() {
     router.replace(resolvePostLoginPath(window.location.search));
   }, [isAuthenticated, router]);
 
-  if (status === "loading") {
-    return <Splash label="Restoring your session…" />;
+  if (status === "loading" || isAuthenticated) {
+    return (
+      <Splash label={isAuthenticated ? "Opening your dashboard…" : "Restoring your session…"} />
+    );
   }
 
   return (
@@ -57,7 +59,7 @@ export default function LoginPage() {
               <b>6</b>event categories
             </div>
             <div>
-              <b>4</b>staff roles
+              <b>4</b>role tracks
             </div>
             <div>
               <b>1</b>audited trail

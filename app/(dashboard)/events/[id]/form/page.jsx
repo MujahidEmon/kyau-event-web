@@ -13,15 +13,17 @@ import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { PermissionGate } from "@/components/ui/permission-gate";
 import { SkeletonText } from "@/components/ui/skeleton";
-import { EmptyState, ErrorState } from "@/components/ui/state";
+import { AccessDenied, EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { getEvent } from "@/lib/api/events";
 import {
   createFormField,
   deleteFormField,
   listFormFields,
   updateFormField,
 } from "@/lib/api/registrations";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError, toApiError } from "@/lib/errors";
 import { formatTitle } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
@@ -50,6 +52,8 @@ function toDraft(field) {
 export default function EventFormBuilderPage() {
   const params = useParams();
   const eventId = params?.id;
+  const { me } = useAuth();
+  const { canForEvent } = usePermissions();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -64,6 +68,14 @@ export default function EventFormBuilderPage() {
     queryFn: () => listFormFields(eventId),
     enabled: Boolean(eventId),
   });
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const departmentId = eventQuery.data?.departmentId ?? me?.department?.id;
+  const canEdit = canForEvent("event:update", eventId, departmentId);
 
   const fields = Array.isArray(data) ? data : data?.items ?? [];
   const sorted = [...fields].sort(
@@ -154,6 +166,8 @@ export default function EventFormBuilderPage() {
         return;
       }
       body.options = options;
+    } else if (editing) {
+      body.options = null;
     }
 
     save.mutate(body);
@@ -184,6 +198,17 @@ export default function EventFormBuilderPage() {
       ),
     },
   ];
+
+  if (!canEdit) {
+    return (
+      <div className="card">
+        <AccessDenied
+          title="The registration form is not available to you"
+          description="Editing the registration form requires event:update on this event."
+        />
+      </div>
+    );
+  }
 
   return (
     <PermissionGate

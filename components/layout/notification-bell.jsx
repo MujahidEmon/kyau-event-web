@@ -8,7 +8,7 @@ import { queryKeys } from "@/lib/query-keys";
 
 export function NotificationBell() {
   const { data } = useAuthedQuery({
-    queryKey: queryKeys.notifications({ unread: true }),
+    queryKey: queryKeys.notifications({ limit: 1, read: false }),
     queryFn: () => listNotifications({ limit: 1, read: false }),
     refetchInterval: 60_000,
     staleTime: 30_000,

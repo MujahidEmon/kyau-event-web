@@ -13,10 +13,19 @@ export function Field({ label, htmlFor, hint, error, required, className = "", c
 
   const list = Children.toArray(children);
   const only = list.length === 1 && isValidElement(list[0]) ? list[0] : null;
+  // A plain DOM container (e.g. the wrapper around a file input) cannot be
+  // labelled; cloning an id onto it would duplicate the inner control's id and
+  // steal the `<label for>` association.
+  const isDomWrapper =
+    Boolean(only) &&
+    typeof only.type === "string" &&
+    !["input", "textarea", "select"].includes(only.type);
   const extra = {};
-  if (describedBy) extra["aria-describedby"] = describedBy;
-  if (required) extra["aria-required"] = true;
-  if (only && !only.props.id) extra.id = controlId;
+  if (!isDomWrapper) {
+    if (describedBy) extra["aria-describedby"] = describedBy;
+    if (required) extra["aria-required"] = true;
+    if (only && !only.props.id) extra.id = controlId;
+  }
 
   const control =
     only && Object.keys(extra).length ? cloneElement(only, extra) : children;

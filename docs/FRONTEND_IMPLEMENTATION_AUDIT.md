@@ -187,7 +187,10 @@ Remaining after this pass: extract the committees and users pages, `/attendance/
 | Event-form selects moved to `Controller` so labels/errors stay associated and RHF values are controlled | `components/events/event-form.jsx` | browser |
 | Added `event:hod_approve` / `event:hod_reject` to the permission mirror (backend exposes them; UI stage not built yet) | `lib/permissions.js` | catalog test |
 
-## 11. Participant experience (fourth pass)
+## 11. Participant experience (fourth pass — superseded)
+
+> **Superseded:** the participant web surface described below was removed in
+> §12. The mobile app owns discovery, registration and self-service.
 
 The web app is no longer staff-only: the same deployment now serves a public
 participant surface beside the console.
@@ -211,6 +214,29 @@ already-registered states. Registration never computes eligibility: it renders
 
 Remaining participant work: payment instructions (blocked by the contract — see
 `FRONTEND_BACKEND_API_GAPS.md` §21), calendar export, and event reminders.
+
+## 12. Admin-first simplification (2026-12-17)
+
+Direction: the web app is the admin/event-staff console; participant discovery
+and self-service move to the mobile app. Workflow audit and resulting changes:
+
+| Change | Files |
+|---|---|
+| `/` landing removed; `/` now redirects to `/login`, and `/discover` + `/discover/:path*` redirect to `/dashboard` | `next.config.mjs`, deleted `app/page.js`, `app/discover/**`, `app/(public)/layout.jsx` |
+| Login always lands on `/dashboard` (`?next=` still honoured for same-origin paths); removed permission-based discover fallback and the logged-in login-page flash | `lib/auth-redirect.js`, `app/(auth)/login/page.jsx`, `tests/auth-redirect.test.js` |
+| Participant web components removed: public header, discover board, event cards, teaser, registration panel, registration payload helper and its test | deleted `components/public/{discover-board,event-card,event-teaser,public-header,registration-panel}.jsx`, `lib/registration-answers.js`, `tests/registration-answers.test.js` |
+| Navigation is admin-focused: no Discover, no self "My registrations"; mobile tab bar is Home/Events/New/Registrations/Payments; Registrations gated on staff scopes | `components/layout/nav-items.js` |
+| `/registrations` repurposed as an event picker for staff (same pattern as payments/attendance/feedback/certificates), gated on `registration:read_dept` or `registration:read_assigned` | `app/(dashboard)/registrations/page.jsx` |
+| Event-team dashboard (non-management accounts) drops the public discover board and self-registrations; shows assigned event roles, quick actions and notifications only | `components/dashboard/student-dashboard.jsx` |
+| Fixed dead participant links found in the audit: notification event fallback → `/my-roles`; My roles empty state no longer links to Discover; certificate verification links point to `/login`; event visibility copy no longer references the removed Discover page; README no longer lists deleted venue-request routes | `app/(dashboard)/notifications/page.jsx`, `app/(dashboard)/my-roles/page.jsx`, `app/certifications/verify/**`, `app/(dashboard)/events/**`, `components/events/event-form.jsx`, `README.md` |
+| SEO follows the remaining public surface: sitemap lists `/login` and `/certifications/verify`; robots allows only those and disallows the private console (including `/approvals` and `/my-roles`) | `app/sitemap.js`, `app/robots.js` |
+| Docs updated for the admin-first workflow | `AGENTS.md`, `README.md`, this section |
+
+Workflow audit notes: admin flow remains Login → Dashboard → Create event →
+Submit → HOD approval → Super Admin approval → Publish → Registrations/Payments/
+Check-in/Certificates/Reports, all permission-gated from `/auth/me`. The backend
+was not modified; the mobile app will use the same `/api/v1` contracts.
+
 
 
 

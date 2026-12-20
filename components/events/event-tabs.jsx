@@ -3,11 +3,15 @@
 import Link from "next/link";
 import { motion } from "motion/react";
 import { usePathname } from "next/navigation";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
+import { getEvent } from "@/lib/api/events";
+import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { queryKeys } from "@/lib/query-keys";
 import { SPRING } from "@/lib/motion";
 
-// A tab is only rendered when the caller holds one of its keys, so a scanner or
-// volunteer never lands on a section that answers 403.
+// A tab is only rendered when the caller holds one of its keys for THIS event
+// (or its department), so a scanner or volunteer never lands on a section that
+// answers 403.
 const TABS = [
   { label: "Overview", href: (id) => `/events/${id}` },
   {
@@ -20,11 +24,6 @@ const TABS = [
     label: "Payments",
     href: (id) => `/events/${id}/payments`,
     any: ["payment:configure", "payment:read_assigned"],
-  },
-  {
-    label: "Venues",
-    href: (id) => `/events/${id}/venues`,
-    any: ["venue:read_allocations", "venue:request"],
   },
   {
     label: "Attendance",
@@ -51,12 +50,27 @@ const TABS = [
   },
 ];
 
-export function EventTabs({ eventId, isTour = true }) {
+export function EventTabs({ eventId, isTour: isTourProp }) {
   const pathname = usePathname();
-  const { canAny } = usePermissions();
+  const { me } = useAuth();
+  const { canAnyForEvent } = usePermissions();
+
+  const eventQuery = useAuthedQuery({
+    queryKey: queryKeys.event(eventId),
+    queryFn: () => getEvent(eventId),
+    enabled: Boolean(eventId),
+  });
+  const event = eventQuery.data;
+  const departmentId = event?.departmentId ?? me?.department?.id;
+  const isTour =
+    isTourProp ??
+    (event?.category?.slug === "department-tour" ||
+      event?.category?.name === "Department Tour");
 
   const tabs = TABS.filter(
-    (tab) => (!tab.any || canAny(tab.any)) && (!tab.tourOnly || isTour),
+    (tab) =>
+      (!tab.any || canAnyForEvent(tab.any, eventId, departmentId)) &&
+      (!tab.tourOnly || isTour),
   ).map((tab) => ({
     label: tab.label,
     href: tab.href(eventId),
