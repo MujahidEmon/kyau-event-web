@@ -6,8 +6,9 @@ import { EventPicker } from "@/components/events/event-picker";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
-import { AccessDenied, ErrorState } from "@/components/ui/state";
+import { PermissionGate } from "@/components/ui/permission-gate";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { ErrorState } from "@/components/ui/state";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { getDepartmentSummary, getInstitutionSummary } from "@/lib/api/reports";
 import { useAuth, usePermissions } from "@/lib/auth-context";
@@ -30,6 +31,18 @@ function ScalarList({ data }) {
 }
 
 export default function ReportsIndexPage() {
+  return (
+    <PermissionGate
+      any={["report:read_assigned", "report:read_dept", "report:read_any"]}
+      title="Reports are not available to you"
+      description="Reports need report:read_assigned, report:read_dept or report:read_any."
+    >
+      <ReportsContent />
+    </PermissionGate>
+  );
+}
+
+function ReportsContent() {
   const { me } = useAuth();
   const { can } = usePermissions();
   const [eventId, setEventId] = useState("");
@@ -62,32 +75,33 @@ export default function ReportsIndexPage() {
     <>
       <PageHeader
         title="Reports"
-        description={`Server-computed roll-ups for ${scopeLabel}. Nothing is aggregated in the browser.`}
+        description={
+          canSeeSummary
+            ? `Server-computed roll-ups for ${scopeLabel}. Nothing is aggregated in the browser.`
+            : "Open a report for an event you are assigned to. Server-computed, never aggregated in the browser."
+        }
       />
 
       <div className="split">
-        <Card>
-          <div className="card-h">
-            <div>
-              <div className="t-card">{scopeLabel} summary</div>
-              <div className="sub">
-                {canInstitution ? "Institution-wide" : "Your department only"}
+        {canSeeSummary ? (
+          <Card>
+            <div className="card-h">
+              <div>
+                <div className="t-card">{scopeLabel} summary</div>
+                <div className="sub">
+                  {canInstitution ? "Institution-wide" : "Your department only"}
+                </div>
               </div>
             </div>
-          </div>
-          {!canSeeSummary ? (
-            <AccessDenied
-              title="Reports are not available to you"
-              description="Your account holds neither report:read_any nor report:read_dept."
-            />
-          ) : active.isPending ? (
-            <SkeletonText lines={6} />
-          ) : active.error ? (
-            <ErrorState error={active.error} onRetry={() => active.refetch()} />
-          ) : (
-            <ScalarList data={active.data} />
-          )}
-        </Card>
+            {active.isPending ? (
+              <SkeletonList rows={4} avatar={false} lines={1} />
+            ) : active.error ? (
+              <ErrorState error={active.error} onRetry={() => active.refetch()} />
+            ) : (
+              <ScalarList data={active.data} />
+            )}
+          </Card>
+        ) : null}
 
         <Card>
           <div className="card-h">
@@ -100,7 +114,11 @@ export default function ReportsIndexPage() {
             value={eventId}
             onChange={setEventId}
             label="Event"
-            anyPermissions={["report:read_assigned"]}
+            anyPermissions={[
+              "report:read_assigned",
+              "report:read_dept",
+              "report:read_any",
+            ]}
           />
           <div className="row mt16">
             <Link

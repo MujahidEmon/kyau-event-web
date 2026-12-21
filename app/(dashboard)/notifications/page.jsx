@@ -10,7 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icons";
 import { Segmented, Toolbar } from "@/components/ui/segmented";
 import { EmptyState, ErrorState } from "@/components/ui/state";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import {
@@ -93,7 +93,7 @@ export default function NotificationsPage() {
         </Toolbar>
 
         {isPending ? (
-          <SkeletonText lines={6} />
+          <SkeletonList rows={5} />
         ) : error ? (
           <ErrorState error={error} onRetry={() => refetch()} />
         ) : data?.items?.length ? (

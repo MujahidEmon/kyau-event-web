@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Switch } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -36,6 +37,18 @@ function toDraft(form) {
 }
 
 export default function EventFeedbackPage() {
+  return (
+    <PermissionGate
+      any={["feedback:read_summary", "event:update"]}
+      title="Feedback tools are not available to you"
+      description="Building feedback forms or reading summaries needs feedback access on the event."
+    >
+      <EventFeedbackContent />
+    </PermissionGate>
+  );
+}
+
+function EventFeedbackContent() {
   const params = useParams();
   const eventId = params?.id;
   const { me } = useAuth();

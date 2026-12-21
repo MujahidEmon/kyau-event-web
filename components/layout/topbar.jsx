@@ -4,7 +4,6 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { usePathname } from "next/navigation";
 import { usePermissions } from "@/lib/auth-context";
-import { isSuperAdminCapability } from "@/lib/roles";
 import { Crest, Icon } from "@/components/ui/icons";
 import { SPRING } from "@/lib/motion";
 import { NotificationBell } from "./notification-bell";
@@ -32,9 +31,8 @@ export function DrawerScrim({ onClose }) {
 
 export function TabBar({ onMore, drawerOpen = false }) {
   const pathname = usePathname();
-  const { can, canAny } = usePermissions();
-  const superAdmin = isSuperAdminCapability(can);
-  const tabs = visibleNavItems(MOBILE_TABS, canAny, { superAdmin });
+  const { canAny } = usePermissions();
+  const tabs = visibleNavItems(MOBILE_TABS, canAny);
 
   return (
     <nav className="tabbar" aria-label="Primary">

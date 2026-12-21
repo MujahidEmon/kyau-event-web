@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
 import { CapacityMeter } from "@/components/ui/capacity-meter";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { EmptyState, ErrorState } from "@/components/ui/state";
@@ -38,6 +39,18 @@ const STATUSES = [
 ];
 
 export default function EventsPage() {
+  return (
+    <PermissionGate
+      any={["event:read_dept", "event:read_any", "event:read_assigned", "event:create"]}
+      title="Events are not available to you"
+      description="Managing events requires event access for a department or assignment."
+    >
+      <EventsContent />
+    </PermissionGate>
+  );
+}
+
+function EventsContent() {
   const { can, canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();

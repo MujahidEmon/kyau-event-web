@@ -10,6 +10,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Switch, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -39,6 +40,18 @@ const EMPTY_STOP = { activity: "", location: "", startAt: "", orderIndex: 0 };
 const EMPTY_GROUP = { name: "", capacity: "", vehicleInfo: "" };
 
 export default function EventTourPage() {
+  return (
+    <PermissionGate
+      any={["event:read_dept", "event:read_assigned", "event:update", "event:create"]}
+      title="Tour planning is not available to you"
+      description="Department-tour planning is limited to the event's department and assigned staff."
+    >
+      <EventTourContent />
+    </PermissionGate>
+  );
+}
+
+function EventTourContent() {
   const params = useParams();
   const eventId = params?.id;
   const { me } = useAuth();

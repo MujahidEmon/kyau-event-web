@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList, SkeletonTable } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { listDepartments } from "@/lib/api/departments";
@@ -166,9 +166,7 @@ export function SuperAdminDashboard() {
               </Link>
             </div>
             {finalPending ? (
-              <div style={{ padding: 16 }}>
-                <SkeletonText lines={4} />
-              </div>
+              <SkeletonTable rows={4} columns={4} />
             ) : finalError ? (
               <ErrorState
                 error={finalError}
@@ -197,9 +195,7 @@ export function SuperAdminDashboard() {
               </Link>
             </div>
             {hodQueue.isPending ? (
-              <div style={{ padding: 16 }}>
-                <SkeletonText lines={4} />
-              </div>
+              <SkeletonTable rows={4} columns={4} />
             ) : hodQueue.error ? (
               <ErrorState error={hodQueue.error} onRetry={() => hodQueue.refetch()} />
             ) : (
@@ -278,7 +274,7 @@ export function SuperAdminDashboard() {
               </Link>
             </div>
             {venuesQuery.isPending ? (
-              <SkeletonText lines={4} />
+              <SkeletonList rows={3} />
             ) : venuesQuery.error ? (
               <ErrorState error={venuesQuery.error} onRetry={() => venuesQuery.refetch()} />
             ) : venues.length === 0 ? (
@@ -339,7 +335,7 @@ export function SuperAdminDashboard() {
               </Link>
             </div>
             {departmentsQuery.isPending ? (
-              <SkeletonText lines={4} />
+              <SkeletonList rows={3} />
             ) : departmentsQuery.error ? (
               <ErrorState
                 error={departmentsQuery.error}

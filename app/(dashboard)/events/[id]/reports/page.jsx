@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
 import { Icon } from "@/components/ui/icons";
 import { Select } from "@/components/ui/select";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -99,6 +100,18 @@ function ScalarList({ data }) {
 }
 
 export default function EventReportsPage() {
+  return (
+    <PermissionGate
+      any={["report:read_assigned", "report:read_dept", "report:read_any"]}
+      title="Reports are not available to you"
+      description="Event reports need report access for the event or its department."
+    >
+      <EventReportsContent />
+    </PermissionGate>
+  );
+}
+
+function EventReportsContent() {
   const params = useParams();
   const eventId = params?.id;
   const { me } = useAuth();

@@ -10,6 +10,7 @@ import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { DataTable } from "@/components/ui/data-table";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -44,6 +45,18 @@ const EMPTY_CREATE = {
 };
 
 export default function UsersPage() {
+  return (
+    <PermissionGate
+      any={["user:read_dept", "user:read_any", "user:create"]}
+      title="People are not available to you"
+      description="Listing accounts requires user:read_dept or user:read_any."
+    >
+      <UsersContent />
+    </PermissionGate>
+  );
+}
+
+function UsersContent() {
   const { can } = usePermissions();
   const { me } = useAuth();
   const toast = useToast();

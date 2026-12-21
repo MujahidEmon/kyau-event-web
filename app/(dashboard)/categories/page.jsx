@@ -10,6 +10,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { DataTable } from "@/components/ui/data-table";
 import { Field, Input } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SearchInput, Toolbar } from "@/components/ui/segmented";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -31,6 +32,18 @@ const APPROVED = [
 ];
 
 export default function CategoriesPage() {
+  return (
+    <PermissionGate
+      any={["category:create", "category:update"]}
+      title="Categories are not available to you"
+      description="Managing event categories requires category:create or category:update."
+    >
+      <CategoriesContent />
+    </PermissionGate>
+  );
+}
+
+function CategoriesContent() {
   const { can } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();

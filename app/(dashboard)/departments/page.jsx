@@ -10,6 +10,7 @@ import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { DataTable } from "@/components/ui/data-table";
 import { Field, Input } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -29,6 +30,18 @@ import { queryKeys } from "@/lib/query-keys";
 const PAGE_SIZE = 20;
 
 export default function DepartmentsPage() {
+  return (
+    <PermissionGate
+      any={["department:read", "department:create", "department:update"]}
+      title="Departments are not available to you"
+      description="Viewing departments requires department:read."
+    >
+      <DepartmentsContent />
+    </PermissionGate>
+  );
+}
+
+function DepartmentsContent() {
   const { can } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();

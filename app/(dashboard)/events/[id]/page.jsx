@@ -17,7 +17,8 @@ import { CapacityMeter } from "@/components/ui/capacity-meter";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { PermissionGate } from "@/components/ui/permission-gate";
+import { SkeletonDetail, SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
@@ -78,6 +79,18 @@ function actionLabel(type) {
 }
 
 export default function EventDetailPage() {
+  return (
+    <PermissionGate
+      any={["event:read_dept", "event:read_any", "event:read_assigned", "event:create"]}
+      title="This event workspace is not available to you"
+      description="Event management pages are available to department staff, assigned event staff and administrators."
+    >
+      <EventDetailContent />
+    </PermissionGate>
+  );
+}
+
+function EventDetailContent() {
   const params = useParams();
   const eventId = params?.id;
   const { me } = useAuth();
@@ -273,11 +286,7 @@ export default function EventDetailPage() {
   });
 
   if (eventQuery.isPending) {
-    return (
-      <div className="card">
-        <SkeletonText lines={6} />
-      </div>
-    );
+    return <SkeletonDetail />;
   }
 
   if (eventQuery.error) {

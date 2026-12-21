@@ -12,7 +12,7 @@ import { Field, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { PermissionGate } from "@/components/ui/permission-gate";
 import { EmptyState, ErrorState } from "@/components/ui/state";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import {
@@ -259,7 +259,7 @@ function ApprovalSection({
         <Badge tone={events.length ? "warn" : "neutral"}>{events.length} waiting</Badge>
       </div>
       {pending ? (
-        <SkeletonText lines={4} />
+        <SkeletonList rows={4} />
       ) : error ? (
         <ErrorState error={error} onRetry={onRetry} />
       ) : events.length ? (

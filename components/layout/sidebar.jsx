@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { useAuth, usePermissions } from "@/lib/auth-context";
 import { initials } from "@/lib/format";
-import { isSuperAdminCapability, roleLabel } from "@/lib/roles";
+import { roleLabel } from "@/lib/roles";
 import { Crest, Icon } from "@/components/ui/icons";
 import { SPRING } from "@/lib/motion";
 import { isActivePath, FOOTER_NAV, NAV_GROUPS, visibleNavItems } from "./nav-items";
@@ -14,8 +14,7 @@ import { isActivePath, FOOTER_NAV, NAV_GROUPS, visibleNavItems } from "./nav-ite
 export function Sidebar({ onNavigate }) {
   const pathname = usePathname();
   const { me, logout } = useAuth();
-  const { can, canAny } = usePermissions();
-  const superAdmin = isSuperAdminCapability(can);
+  const { canAny } = usePermissions();
   const scrollRef = useRef(null);
 
   useEffect(() => {
@@ -53,7 +52,7 @@ export function Sidebar({ onNavigate }) {
 
       <div className="side-scroll" ref={scrollRef}>
         {NAV_GROUPS.map((group) => {
-          const items = visibleNavItems(group.items, canAny, { superAdmin });
+          const items = visibleNavItems(group.items, canAny);
           if (!items.length) return null;
           return (
             <div key={group.label}>

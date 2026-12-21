@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { listMyCommittees } from "@/lib/api/committees";
@@ -61,7 +61,7 @@ export default function MyRolesPage() {
         </div>
 
         {assignments.isPending ? (
-          <SkeletonText lines={4} />
+          <SkeletonList rows={3} />
         ) : assignments.error ? (
           <ErrorState error={assignments.error} onRetry={() => assignments.refetch()} />
         ) : assignmentItems.length ? (
@@ -142,7 +142,7 @@ export default function MyRolesPage() {
           </Link>
         </div>
         {committees.isPending ? (
-          <SkeletonText lines={3} />
+          <SkeletonList rows={3} />
         ) : committees.error ? (
           <ErrorState error={committees.error} onRetry={() => committees.refetch()} />
         ) : committeeItems.length ? (

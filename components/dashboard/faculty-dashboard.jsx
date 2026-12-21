@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList, SkeletonTable } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { listManagedEvents } from "@/lib/api/events";
@@ -170,9 +170,7 @@ export function FacultyDashboard() {
             </Link>
           </div>
           {managed.isPending ? (
-            <div style={{ padding: 16 }}>
-              <SkeletonText lines={5} />
-            </div>
+            <SkeletonTable rows={4} columns={4} />
           ) : (
             <DashboardEventsTable
               events={[...ongoing, ...upcoming]}
@@ -196,7 +194,7 @@ export function FacultyDashboard() {
                 </Link>
               </div>
               {hodQueue.isPending ? (
-                <SkeletonText lines={3} />
+                <SkeletonList rows={3} />
               ) : hodItems.length ? (
                 <div className="col g2">
                   {hodItems.slice(0, 6).map((event) => (

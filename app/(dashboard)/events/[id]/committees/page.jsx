@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -53,6 +54,18 @@ const TASK_STATUSES = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"];
 const memberUserId = (member) => member?.user?.id ?? member?.userId ?? "";
 
 export default function EventCommitteesPage() {
+  return (
+    <PermissionGate
+      any={["committee:read_assigned", "committee:manage", "committee:update_own_task"]}
+      title="Committees are not available to you"
+      description="Event committees are visible to committee members and event managers."
+    >
+      <EventCommitteesContent />
+    </PermissionGate>
+  );
+}
+
+function EventCommitteesContent() {
   const params = useParams();
   const eventId = params?.id;
   const { canForEvent } = usePermissions();

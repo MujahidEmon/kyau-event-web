@@ -111,18 +111,6 @@ export function isActivePath(pathname, item) {
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
-/** The three management areas a Super Admin console exposes. */
-export const SUPER_ADMIN_NAV_HREFS = new Set([
-  "/dashboard",
-  "/approvals",
-  "/venues",
-  "/departments",
-]);
-
-export function visibleNavItems(items, canAny, { superAdmin = false } = {}) {
-  return items.filter((item) => {
-    if (item.any && !canAny(item.any)) return false;
-    if (superAdmin) return SUPER_ADMIN_NAV_HREFS.has(item.href);
-    return true;
-  });
+export function visibleNavItems(items, canAny) {
+  return items.filter((item) => !item.any || canAny(item.any));
 }

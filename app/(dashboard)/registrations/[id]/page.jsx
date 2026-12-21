@@ -14,7 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonDetail, SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
@@ -192,9 +192,7 @@ export default function RegistrationDetailPage() {
 
   if (registrationQuery.isPending) {
     return (
-      <div className="card">
-        <SkeletonText lines={6} />
-      </div>
+      <SkeletonDetail />
     );
   }
 

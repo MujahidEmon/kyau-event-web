@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { EventForm } from "@/components/events/event-form";
 import { PageHeader } from "@/components/layout/page-header";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonDetail } from "@/components/ui/skeleton";
 import { AccessDenied, ErrorState } from "@/components/ui/state";
 import { queryKeys } from "@/lib/query-keys";
 import { getEvent } from "@/lib/api/events";
@@ -26,9 +26,7 @@ export default function EditEventPage() {
 
   if (isPending) {
     return (
-      <div className="card">
-        <SkeletonText lines={6} />
-      </div>
+      <SkeletonDetail />
     );
   }
 

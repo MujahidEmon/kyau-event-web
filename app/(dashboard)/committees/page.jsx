@@ -6,10 +6,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { PermissionGate } from "@/components/ui/permission-gate";
 import { Select } from "@/components/ui/select";
 import { Icon } from "@/components/ui/icons";
 import { EmptyState, ErrorState } from "@/components/ui/state";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { listMyCommittees, listTasks, updateTask } from "@/lib/api/committees";
@@ -21,6 +22,18 @@ import { queryKeys } from "@/lib/query-keys";
 const TASK_STATUSES = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"];
 
 export default function MyCommitteesPage() {
+  return (
+    <PermissionGate
+      any={["committee:read_assigned", "committee:manage", "committee:update_own_task"]}
+      title="Committees are not available to you"
+      description="Committee duties are shown to members and event managers."
+    >
+      <MyCommitteesContent />
+    </PermissionGate>
+  );
+}
+
+function MyCommitteesContent() {
   const [selected, setSelected] = useState("");
   const { me } = useAuth();
   const { can } = usePermissions();
@@ -67,7 +80,7 @@ export default function MyCommitteesPage() {
 
       {committees.isPending ? (
         <Card>
-          <SkeletonText lines={4} />
+          <SkeletonList rows={3} />
         </Card>
       ) : committees.error ? (
         <Card>
@@ -112,7 +125,7 @@ export default function MyCommitteesPage() {
               </div>
             </div>
             {tasks.isPending ? (
-              <SkeletonText lines={4} />
+              <SkeletonList rows={3} />
             ) : tasks.error ? (
               <ErrorState error={tasks.error} onRetry={() => tasks.refetch()} />
             ) : tasks.data?.items?.length ? (

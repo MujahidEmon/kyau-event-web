@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icons";
-import { SkeletonText } from "@/components/ui/skeleton";
+import { SkeletonDetail, SkeletonText } from "@/components/ui/skeleton";
 import { PermissionGate } from "@/components/ui/permission-gate";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
@@ -68,11 +68,7 @@ function VenueDetailContent() {
   });
 
   if (venueQuery.isPending) {
-    return (
-      <div className="card">
-        <SkeletonText lines={5} />
-      </div>
-    );
+    return <SkeletonDetail />;
   }
 
   if (venueQuery.error) {
