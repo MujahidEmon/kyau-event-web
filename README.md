@@ -114,16 +114,30 @@ Known gaps that are backend, not UI:
 
 ## Deployment
 
-1. Set both `NEXT_PUBLIC_*` variables **in the build environment**, then run
-   `npm run build`. The postbuild guard fails the build if a seeded development
-   password reached the client bundle.
-2. Add the deployed web origin to the backend's `CORS_ORIGINS` allow-list.
-3. Serve with `npm start` behind HTTPS (the build emits HSTS and a strict CSP).
-4. Verify after deploy: `/` redirects to `/login`, sign-in lands on
+Vercel CLI is the intended host (Next.js). First deploy the backend and DB using
+`kyau-event-backend/docs/DEPLOYMENT.md`.
+
+1. Set the build-time variables in Vercel (Production), then deploy:
+   ```bash
+   vercel link --yes --project kyau-event-web
+   vercel env add NEXT_PUBLIC_API_BASE_URL production
+   # https://<your-backend-host>/api/v1
+   vercel env add NEXT_PUBLIC_SITE_URL production
+   # https://<your-web-domain>
+   vercel --prod
+   ```
+   Do not set `NEXT_PUBLIC_API_BASE_URL_FALLBACK` in production unless a second
+   API origin is intentional (CSP adds it to `connect-src`).
+2. `npm run build` validates the env and runs the postbuild bundle guard; it
+   fails the build if a seeded development password reached the client bundle.
+3. Add the deployed web origin to the backend's `CORS_ORIGINS` allow-list and
+   set `PUBLIC_APP_URL` to the same origin; restart/redeploy the backend.
+4. Serve with `npm start` behind HTTPS (the build emits HSTS and a strict CSP).
+5. Verify after deploy: `/` redirects to `/login`, sign-in lands on
    `/dashboard`, `/discover` redirects to `/dashboard`, `/robots.txt` and
    `/sitemap.xml` respond, `/dashboard` redirects an anonymous visitor to
    `/login`, and a certificate code resolves on `/certifications/verify/…`.
-5. The API must allow the deployed origin, and the camera permission is already
+6. The API must allow the deployed origin, and the camera permission is already
    declared for `/checkin` via the `Permissions-Policy` header.
 
 Deferred hardening: a nonce-based CSP (the current one allows inline scripts for
