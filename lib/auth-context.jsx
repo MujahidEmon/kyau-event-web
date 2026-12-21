@@ -6,7 +6,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { refreshSession, setSessionExpiredHandler } from "./api";
 import { getMe, login as loginRequest, logout as logoutRequest } from "./api/auth";
 import { toApiError } from "./errors";
-import { hasAllPermissions, hasAnyPermission, hasPermission } from "./permissions";
+import {
+  hasPermission,
+  isManagementOnlyAccount,
+  isParticipantPermission,
+} from "./permissions";
 import { tokenStore, REFRESH_TOKEN_KEY } from "./token-store";
 
 const EMPTY_PERMISSIONS = [];
@@ -166,11 +170,13 @@ export function usePermissions() {
   const scopes = me?.scopes ?? null;
 
   return useMemo(() => {
-    const can = (key) => hasPermission(permissions, key);
-    const canAny = (keys) => hasAnyPermission(permissions, keys);
-    const canAll = (keys) => hasAllPermissions(permissions, keys);
+    const managementOnly = isManagementOnlyAccount(me);
+    const allow = (key) => !(managementOnly && isParticipantPermission(key));
+    const can = (key) => allow(key) && hasPermission(permissions, key);
+    const canAny = (keys) => Array.isArray(keys) && keys.some((key) => can(key));
+    const canAll = (keys) => Array.isArray(keys) && keys.every((key) => can(key));
     const canForEvent = (key, eventId, departmentId) => {
-      if (!key) return false;
+      if (!key || !allow(key)) return false;
       if (!scopes) return hasPermission(permissions, key);
       if (hasPermission(scopes.global ?? [], key)) return true;
       if (eventId && hasPermission(scopes.events?.[eventId] ?? [], key)) return true;
@@ -189,5 +195,5 @@ export function usePermissions() {
       canForEvent,
       canAnyForEvent,
     };
-  }, [permissions, scopes]);
+  }, [me, permissions, scopes]);
 }

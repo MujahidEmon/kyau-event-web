@@ -88,6 +88,12 @@ export function StudentDashboard() {
   const categories = categoriesQuery.data?.items ?? [];
   const registrations = registrationsQuery.data?.items ?? [];
   const roles = assignmentsQuery.data ?? [];
+  const organizerEventIds = new Set(
+    roles
+      .filter((assignment) => ["ORGANIZER", "EVENT_ORGANIZER"].includes(assignment.assignmentType))
+      .map((assignment) => assignment.eventId ?? assignment.event?.id)
+      .filter(Boolean),
+  );
 
   const activeRegistrations = registrations.filter((registration) =>
     ACTIVE_REGISTRATION_STATUSES.includes(registration.status),
@@ -403,7 +409,7 @@ export function StudentDashboard() {
               event={event}
               accent={index}
               registration={registrationByEvent.get(event.id)}
-              canRegisterSelf={canRegisterSelf}
+              canRegisterSelf={canRegisterSelf && !organizerEventIds.has(event.id)}
               onRegister={setSelectedEvent}
               now={now}
             />
