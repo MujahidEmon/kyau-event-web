@@ -31,7 +31,7 @@ const schema = z
     title: z.string().trim().min(3, "At least 3 characters.").max(200),
     description: z.string().trim().min(1, "Describe the event.").max(20000),
     categoryId: z.string().min(1, "Choose a category."),
-    departmentId: z.string().min(1, "Choose a department."),
+    departmentId: z.string().optional(),
     visibility: z.enum(["PUBLIC", "PRIVATE"]),
     audience: z.enum(["UNIVERSITY", "DEPARTMENT", "DEPARTMENT_AND_GUESTS"]),
     venue: z.string().trim().max(200).optional(),
@@ -253,19 +253,18 @@ export function EventForm({ mode = "create", event = null }) {
       : [];
   const departmentLocked = listedDepartments.length === 0 && Boolean(myDepartment);
   const defaultDepartmentId = myDepartment?.id ?? departmentOptions[0]?.id ?? "";
-  // Admins create university-wide events, so the owning-department picker is
-  // not part of their creation flow. A valid department is still required by
-  // the API; it defaults silently to the admin's own (or the first available).
-  const showDepartmentField = mode === "edit" || !globalEventAdmin;
+  // Admin/Super Admin events are university-owned, so they have no
+  // owning-department field.
+  const showDepartmentField = !globalEventAdmin;
 
   // On a cold load the form can mount before `/auth/me` resolves, which leaves
   // the hidden/default department empty.
   useEffect(() => {
-    if (mode !== "create" || !defaultDepartmentId) return;
+    if (globalEventAdmin || mode !== "create" || !defaultDepartmentId) return;
     if (!getValues("departmentId")) {
       setValue("departmentId", defaultDepartmentId, { shouldDirty: false });
     }
-  }, [mode, defaultDepartmentId, getValues, setValue]);
+  }, [globalEventAdmin, mode, defaultDepartmentId, getValues, setValue]);
 
   const onInvalid = (formErrors) => {
     const firstError = Object.values(formErrors).find((entry) => entry?.message);
@@ -280,6 +279,11 @@ export function EventForm({ mode = "create", event = null }) {
     const isEdit = mode === "edit" && Boolean(event);
     const initial = isEdit ? defaultsFor(event, me) : null;
 
+    if (!globalEventAdmin && !values.departmentId?.trim()) {
+      setError("departmentId", { type: "manual", message: "Choose a department." });
+      return;
+    }
+
     if (isEdit) {
       // Send only fields that actually changed, and preserve the stored ISO
       // timestamp verbatim when a datetime-local input was not edited (the
@@ -292,7 +296,7 @@ export function EventForm({ mode = "create", event = null }) {
         "title",
         "description",
         "categoryId",
-        "departmentId",
+        ...(globalEventAdmin ? [] : ["departmentId"]),
         "visibility",
         "audience",
         "timezone",
@@ -362,9 +366,8 @@ export function EventForm({ mode = "create", event = null }) {
       title: values.title.trim(),
       description: values.description.trim(),
       categoryId: values.categoryId,
-      departmentId: values.departmentId,
       visibility: values.visibility,
-      audience: values.audience,
+      audience: globalEventAdmin ? "UNIVERSITY" : values.audience,
       timezone: values.timezone.trim(),
       startAt: fromDateTimeInput(values.startAt),
       endAt: fromDateTimeInput(values.endAt),
@@ -377,6 +380,9 @@ export function EventForm({ mode = "create", event = null }) {
       studentsMustRegister: Boolean(values.studentsMustRegister),
       attendanceMandatory: Boolean(values.attendanceMandatory),
     };
+    if (!globalEventAdmin && values.departmentId?.trim()) {
+      body.departmentId = values.departmentId.trim();
+    }
     if (values.venue?.trim()) body.venue = values.venue.trim();
     if (values.venueId) body.venueId = values.venueId;
     if (coverMediaId) body.coverMediaId = coverMediaId;
@@ -612,19 +618,19 @@ export function EventForm({ mode = "create", event = null }) {
                   label="Audience"
                   htmlFor="event-audience"
                   hint={
-                    centralAdmin
-                      ? "Central Admin events are university-wide and open to every department."
+                    globalEventAdmin
+                      ? "University-owned events are university-wide and open to every department."
                       : "University-wide creates a central event open to every department."
                   }
                 >
                   <Select
                     id="event-audience"
-                    value={field.value}
+                    value={globalEventAdmin ? "UNIVERSITY" : field.value}
                     onChange={field.onChange}
                     onBlur={field.onBlur}
                   >
-                    <option value="UNIVERSITY">University-wide (central event)</option>
-                    {centralAdmin ? null : (
+                    <option value="UNIVERSITY">University-wide</option>
+                    {globalEventAdmin ? null : (
                       <>
                         <option value="DEPARTMENT">This department only</option>
                         <option value="DEPARTMENT_AND_GUESTS">Department and guests</option>
