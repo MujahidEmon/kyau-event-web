@@ -121,7 +121,7 @@ function VenueDetailContent() {
         </Card>
       ) : null}
 
-      <Card className="flush">
+      <Card className={venue?.description ? "flush mt16" : "flush"}>
         <div className="card-h" style={{ padding: "16px 16px 0", marginBottom: 12 }}>
           <div>
             <div className="t-card">Upcoming bookings</div>

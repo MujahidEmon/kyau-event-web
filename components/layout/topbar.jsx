@@ -57,6 +57,7 @@ export function TabBar({ onMore, drawerOpen = false }) {
               href={tab.href}
               className={active ? "on" : undefined}
               aria-current={active ? "page" : undefined}
+              aria-label={tab.fullLabel}
             >
               {active ? (
                 <motion.span

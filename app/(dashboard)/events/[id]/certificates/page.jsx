@@ -216,7 +216,7 @@ export default function EventCertificatesPage() {
       />
       {eventId ? <EventTabs eventId={eventId} /> : null}
 
-      <div className="split">
+      <div className="col g16">
         <Card>
           <div className="card-h">
             <div>
@@ -253,10 +253,10 @@ export default function EventCertificatesPage() {
           {canIssue ? (
             <>
               <Toolbar>
-                <div className="row g8">
+                <div className="row g8 wrap">
                   <Select
                     aria-label="Registration"
-                    style={{ width: 320 }}
+                    style={{ width: 320, maxWidth: "100%" }}
                     value={registrationId}
                     onChange={(changeEvent) => setRegistrationId(changeEvent.target.value)}
                   >

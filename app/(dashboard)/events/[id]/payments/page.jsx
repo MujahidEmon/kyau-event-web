@@ -308,7 +308,7 @@ export default function EventPaymentsPage() {
 
       {eventId ? <EventTabs eventId={eventId} /> : null}
 
-      <div className="split">
+      <div className="col g16">
         <div className="col g16">
           <Card>
             <div className="card-h">

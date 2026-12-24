@@ -1,11 +1,13 @@
 "use client";
 
+import { useRef } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
 import { usePathname } from "next/navigation";
 import { useAuth, usePermissions } from "@/lib/auth-context";
 import { getEvent } from "@/lib/api/events";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { useScrollFade } from "@/hooks/use-scroll-fade";
 import { queryKeys } from "@/lib/query-keys";
 import { SPRING } from "@/lib/motion";
 
@@ -79,9 +81,13 @@ export function EventTabs({ eventId, isTour: isTourProp }) {
     .filter((tab) => pathname === tab.href || pathname.startsWith(`${tab.href}/`))
     .sort((left, right) => right.href.length - left.href.length)[0]?.href;
 
+  const railRef = useRef(null);
+  // The tab list grows once permissions load, so its length is part of the key.
+  useScrollFade(railRef, `${activeHref}:${tabs.length}`);
+
   return (
     <div className="tabhost" style={{ marginBottom: 16 }}>
-      <nav className="tabs" aria-label="Event sections">
+      <nav ref={railRef} className="tabs" aria-label="Event sections">
         {tabs.map((tab) => {
           const active = tab.href === activeHref;
           return (

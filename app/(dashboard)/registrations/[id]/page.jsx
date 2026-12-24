@@ -37,6 +37,7 @@ import {
   formatMoney,
 } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
+import { ticketBlockedReason } from "@/lib/ticket";
 
 export default function RegistrationDetailPage() {
   const params = useParams();
@@ -221,7 +222,15 @@ export default function RegistrationDetailPage() {
   const canReissueTicket = canReg("event:update");
   const canSendTicketEmail =
     canReg("event:update") || canReg("payment:verify") || canReg("registration:approve");
+  const ticketBlocked = ticketBlockedReason(registration);
   const canReadCertificate = canReg("certificate:issue");
+  const canListRegistrations =
+    canReg("registration:read_dept") || canReg("registration:read_assigned");
+  const backHref = isOwner
+    ? "/dashboard"
+    : canListRegistrations
+      ? `/events/${registration.eventId}/registrations`
+      : "/registrations";
   const certificate = certificateQuery.data;
 
   return (
@@ -237,7 +246,7 @@ export default function RegistrationDetailPage() {
         }
         actions={
           <>
-            <Link className="btn secondary" href={isOwner ? "/dashboard" : "/registrations"}>
+            <Link className="btn secondary" href={backHref}>
               <Icon name="back" size={15} />
               {isOwner ? "Back to dashboard" : "All registrations"}
             </Link>
@@ -422,6 +431,25 @@ export default function RegistrationDetailPage() {
         </div>
 
         <div className="col g16">
+          {ticketBlocked && canSendTicketEmail && !isOwner ? (
+            <Card>
+              <div className="card-h">
+                <div>
+                  <div className="t-card">Ticket</div>
+                  <div className="sub">Not ready yet.</div>
+                </div>
+              </div>
+              <div className="col g8">
+                <p className="t-cap muted">{ticketBlocked}</p>
+                <div className="row g8 wrap">
+                  <Button variant="secondary" size="s" disabled>
+                    <Icon name="send" size={13} />
+                    Send Ticket
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          ) : null}
           {registration.status === "CONFIRMED" ? (
             <Card>
               <div className="card-h">

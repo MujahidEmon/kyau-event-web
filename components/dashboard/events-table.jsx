@@ -54,7 +54,7 @@ export function DashboardEventsTable({
                   <span className="tag">{event.department?.code ?? "—"}</span>
                 </td>
               ) : null}
-              <td>
+              <td data-l="Status">
                 <StatusBadge status={event.status} />
               </td>
               <td className="nowrap" data-l="Starts">

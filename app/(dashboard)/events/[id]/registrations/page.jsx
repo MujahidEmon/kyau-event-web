@@ -34,6 +34,7 @@ import { saveBlob } from "@/lib/download";
 import { describeError } from "@/lib/errors";
 import { formatDate, formatEnum } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
+import { ticketBlockedReason } from "@/lib/ticket";
 
 const PAGE_SIZE = 20;
 const STATUSES = [
@@ -227,12 +228,7 @@ export default function EventRegistrationsPage() {
       className: "act",
       render: (row) => (
         <div className="rowact">
-          <Link
-            className="btn ghost s"
-            href={`/registrations/${row.id}`}
-            target="_blank"
-            rel="noreferrer"
-          >
+          <Link className="btn ghost s" href={`/registrations/${row.id}`}>
             Open
           </Link>
           {row.latestPayment ? (
@@ -261,11 +257,16 @@ export default function EventRegistrationsPage() {
               Reject
             </Button>
           ) : null}
-          {canSendTicket && row.status === "CONFIRMED" ? (
+          {canSendTicket && ticketBlockedReason(row) !== null ? (
             <Button
-              variant="secondary"
+              variant={ticketBlockedReason(row) ? "ghost" : "secondary"}
               size="sm"
-              onClick={() => sendTicket.mutate(row.id)}
+              title={ticketBlockedReason(row) || undefined}
+              onClick={() => {
+                const blocked = ticketBlockedReason(row);
+                if (blocked) toast.warn("Ticket is not ready yet", blocked);
+                else sendTicket.mutate(row.id);
+              }}
               loading={sendingTicketId === row.id}
             >
               <Icon name="send" size={13} />
@@ -334,7 +335,7 @@ export default function EventRegistrationsPage() {
               />
               <Select
                 aria-label="Filter by payment status"
-                style={{ width: 180 }}
+                style={{ width: 200 }}
                 value={paymentStatus}
                 onChange={(changeEvent) => {
                   setPaymentStatus(changeEvent.target.value);

@@ -86,7 +86,9 @@ export const MOBILE_TABS = [
   },
   { label: "New", href: "/events/new", icon: "plus", any: ["event:create"], mid: true },
   {
-    label: "Registrations",
+    // Short on purpose: six tabs share a phone's width.
+    label: "Sign-ups",
+    fullLabel: "Registrations",
     href: "/registrations",
     icon: "registrations",
     any: ["registration:read_dept", "registration:read_assigned"],

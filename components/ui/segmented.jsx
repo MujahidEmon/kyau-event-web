@@ -1,10 +1,15 @@
 "use client";
 
+import { useRef } from "react";
+import { useScrollFade } from "@/hooks/use-scroll-fade";
 import { Icon } from "./icons";
 
 export function Segmented({ options, value, onChange, className = "", label = "Filter options" }) {
+  const railRef = useRef(null);
+  useScrollFade(railRef, value);
+
   return (
-    <div className={`seg ${className}`.trim()} role="group" aria-label={label}>
+    <div ref={railRef} className={`seg ${className}`.trim()} role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.value}

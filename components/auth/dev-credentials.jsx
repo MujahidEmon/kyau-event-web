@@ -6,7 +6,7 @@
 // (it stays in the git history).
 const PASSWORD = "2026@kyau-staff";
 const ACCOUNTS = [
-  { role: "Super Admin", login: "admin@kyau.edu.bd", password: PASSWORD },
+  { role: "Super Admin", login: "admin@kyau.edu.bd", password: "2026@kyau-admin" },
   { role: "Admin", login: "universityadmin@kyau.edu.bd", password: PASSWORD },
   { role: "HOD", login: "shamrat.cse@kyau.edu.bd", password: PASSWORD },
   { role: "Faculty", login: "ismail.cse@kyau.edu.bd", password: PASSWORD },

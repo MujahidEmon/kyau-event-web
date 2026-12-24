@@ -342,7 +342,7 @@ export function StudentDashboard() {
           </div>
 
           <Toolbar>
-            <div style={{ width: 280, maxWidth: "100%" }}>
+            <div className="toolbar-search" style={{ width: 280, maxWidth: "100%" }}>
               <SearchInput value={search} onChange={setSearch} placeholder="Search events" />
             </div>
             {hasFilters ? (

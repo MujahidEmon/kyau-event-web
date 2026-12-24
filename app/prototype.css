@@ -958,7 +958,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
      >1180  full sidebar
      1100–821  icon rail (labels fold away, counters become dots)
      ≤820   phone shell: sticky glass top bar + floating pill tabbar
-     ≤600   tables become cards, modals become bottom sheets
+     ≤720   tables become cards, modals become bottom sheets
    ============================================================ */
 @media(max-width:1180px){
   .side{width:224px}
@@ -1187,7 +1187,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
 }
 
 /* ---- tables become cards, modals become sheets ---- */
-@media(max-width:600px){
+@media(max-width:720px){
   .dt.wide{display:block;width:100%}
   .dt.wide thead{display:none}
   .dt.wide tbody{display:block}
