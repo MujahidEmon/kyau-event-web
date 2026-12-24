@@ -36,7 +36,7 @@ export function LoginForm() {
 
   const useDevAccount = (account) => {
     setFormError(null);
-    setValue("identifier", account.email, { shouldValidate: true });
+    setValue("identifier", account.login, { shouldValidate: true });
     setValue("password", account.password, { shouldValidate: true });
   };
 
