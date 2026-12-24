@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-q
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
+import { ReportPdfButton } from "@/components/events/report-pdf-button";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -192,12 +193,15 @@ function EventAttendanceContent() {
         title={eventQuery.data ? `Attendance · ${eventQuery.data.title}` : "Attendance"}
         description="Check-in is atomic and event-scoped. Corrections are appended, never overwritten."
         actions={
-          canManual ? (
-            <Button onClick={() => setManualOpen(true)}>
-              <Icon name="check" size={15} />
-              Manual check-in
-            </Button>
-          ) : null
+          <>
+            <ReportPdfButton kind="attendance" eventId={eventId} departmentId={departmentId} />
+            {canManual ? (
+              <Button onClick={() => setManualOpen(true)}>
+                <Icon name="check" size={15} />
+                Manual check-in
+              </Button>
+            ) : null}
+          </>
         }
       />
 

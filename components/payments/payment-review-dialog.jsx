@@ -7,7 +7,7 @@ import { useState } from "react";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Textarea } from "@/components/ui/field";
+import { Checkbox, Field, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { SkeletonText } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/state";
@@ -21,6 +21,7 @@ import {
   requestResubmission,
   verifySubmission,
 } from "@/lib/api/payments";
+import { approveRegistration } from "@/lib/api/registrations";
 import { usePermissions } from "@/lib/auth-context";
 import { describeError } from "@/lib/errors";
 import { formatDateTime, formatEnum, formatMoney } from "@/lib/format";
@@ -61,13 +62,21 @@ function InfoRow({ label, mono, children }) {
   );
 }
 
-export function PaymentReviewDialog({ submissionId, open, onClose }) {
+export function PaymentReviewDialog({
+  submissionId,
+  open,
+  onClose,
+  onNext,
+  nextLabel = "Next submission",
+  positionLabel,
+}) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { canForEvent } = usePermissions();
 
   const [action, setAction] = useState(null);
   const [text, setText] = useState("");
+  const [approvePending, setApprovePending] = useState(true);
 
   const submissionQuery = useAuthedQuery({
     queryKey: queryKeys.submission(submissionId),
@@ -91,6 +100,7 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
     canForEvent("event:update", eventId, departmentId) ||
     canVerify ||
     canForEvent("registration:approve", eventId, departmentId);
+  const canApproveRegistration = canForEvent("registration:approve", eventId, departmentId);
 
   const proofQuery = useAuthedQuery({
     queryKey: queryKeys.submissionProof(submissionId),
@@ -118,22 +128,65 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
   };
 
   const decide = useMutation({
-    mutationFn: ({ nextAction, note = "" }) => {
+    mutationFn: ({ nextAction, note = "", approvePending = false }) => {
       const trimmed = note.trim();
-      if (nextAction === "verify") return verifySubmission(submissionId, trimmed || undefined);
+      if (nextAction === "verify") {
+        return verifySubmission(submissionId, trimmed || undefined, { approvePending });
+      }
       if (nextAction === "reject") return rejectSubmission(submissionId, trimmed);
       if (nextAction === "resubmission") return requestResubmission(submissionId, trimmed);
       throw new Error("Unknown action");
     },
-    onSuccess: (_, variables) => {
-      toast.ok(ACTION_COPY[variables.nextAction]?.label ?? "Updated");
-      refresh();
+    onSuccess: (data, variables) => {
       setAction(null);
       setText("");
+      if (variables.nextAction === "verify") {
+        const confirmed = data?.registration?.status === "CONFIRMED";
+        toast.ok(
+          confirmed ? "Payment verified — registration confirmed" : "Payment verified",
+          confirmed
+            ? "The ticket was issued and its email is queued. Send Ticket resends it."
+            : "The registration is still pending approval. Approve it to issue the ticket.",
+        );
+        // Reflect the server result immediately so the Send Ticket action
+        // appears without waiting for the background refetch.
+        queryClient.setQueryData(queryKeys.submission(submissionId), (current) => {
+          if (!current) return current;
+          return {
+            ...current,
+            status: data?.submission?.status ?? current.status,
+            registration: current.registration
+              ? {
+                  ...current.registration,
+                  ...(data?.registration
+                    ? {
+                        status: data.registration.status,
+                        paymentStatus: data.registration.paymentStatus,
+                        confirmedAt: data.registration.confirmedAt,
+                      }
+                    : {}),
+                }
+              : current.registration,
+          };
+        });
+      } else {
+        toast.ok(ACTION_COPY[variables.nextAction]?.label ?? "Updated");
+      }
+      refresh();
       // Keep the modal open after verification so the Send Ticket action appears.
       if (variables.nextAction !== "verify") onClose?.();
     },
     onError: (error) => toast.error("Could not update payment", describeError(error)),
+  });
+
+  const approveRegistrationMutation = useMutation({
+    mutationFn: () => approveRegistration(registration?.id ?? submission?.registrationId),
+    onSuccess: () => {
+      toast.ok("Registration approved", "The ticket is issued and its email is queued.");
+      refresh();
+    },
+    onError: (error) =>
+      toast.error("Could not approve registration", describeError(error)),
   });
 
   const sendTicket = useMutation({
@@ -169,8 +222,11 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
   const copy = action ? ACTION_COPY[action] : null;
   const canAct = ["SUBMITTED", "UNDER_REVIEW"].includes(submission?.status);
   const textTooShort = copy?.required && text.trim().length < 5;
+  const registrationPending = registration?.status === "PENDING";
   const ticketReady =
     submission?.status === "VERIFIED" && registration?.status === "CONFIRMED";
+  const ticketPending = submission?.status === "VERIFIED" && !ticketReady;
+  const verifyWithApproval = registrationPending && approvePending;
 
   let footer;
   if (copy) {
@@ -188,7 +244,13 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
         </Button>
         <Button
           variant={copy.variant}
-          onClick={() => decide.mutate({ nextAction: action, note: text })}
+          onClick={() =>
+            decide.mutate({
+              nextAction: action,
+              note: text,
+              approvePending: action === "verify" && verifyWithApproval,
+            })
+          }
           loading={decide.isPending}
           disabled={textTooShort}
         >
@@ -212,6 +274,12 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
             <Icon name="arrowr" size={13} />
           </Link>
         ) : null}
+        {onNext ? (
+          <Button variant="ghost" onClick={onNext} disabled={decide.isPending}>
+            {nextLabel}
+            <Icon name="arrowr" size={13} />
+          </Button>
+        ) : null}
         {ticketReady && canSendTicket ? (
           <Button onClick={() => sendTicket.mutate()} loading={sendTicket.isPending}>
             <Icon name="send" size={14} />
@@ -230,11 +298,17 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
         ) : null}
         {canAct && canVerify ? (
           <Button
-            onClick={() => decide.mutate({ nextAction: "verify", note: "" })}
+            onClick={() =>
+              decide.mutate({
+                nextAction: "verify",
+                note: "",
+                approvePending: verifyWithApproval,
+              })
+            }
             loading={decide.isPending && decide.variables?.nextAction === "verify"}
           >
             <Icon name="approve" size={14} />
-            Verify
+            {verifyWithApproval ? "Verify & approve" : "Verify"}
           </Button>
         ) : null}
       </>
@@ -252,7 +326,12 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
       title="Payment review"
       description={
         submission
-          ? `${participant?.fullName ?? "Participant"} · ${registration?.event?.title ?? "Event"}`
+          ? [
+              `${participant?.fullName ?? "Participant"} · ${registration?.event?.title ?? "Event"}`,
+              positionLabel,
+            ]
+              .filter(Boolean)
+              .join(" · ")
           : "Loading payment submission…"
       }
       width={640}
@@ -369,6 +448,58 @@ export function PaymentReviewDialog({ submissionId, open, onClose }) {
               </>
             )}
           </div>
+
+          {ticketReady || ticketPending ? (
+            <div className="panel col g8">
+              <div className="row g8">
+                <Icon name="ticket" size={15} />
+                <span className="t-sm strong">
+                  {ticketReady ? "Ticket ready" : "Payment verified"}
+                </span>
+              </div>
+              {ticketReady ? (
+                <p className="t-cap muted" style={{ margin: 0 }}>
+                  The ticket is issued and its email is queued automatically. Use Send Ticket
+                  to resend it.
+                </p>
+              ) : (
+                <>
+                  <p className="t-cap muted" style={{ margin: 0 }}>
+                    {registrationPending
+                      ? "The registration is still pending approval. Once approved, the ticket is issued and its email is queued."
+                      : "The registration is not confirmed yet. The ticket can be issued once it is confirmed."}
+                  </p>
+                  {registrationPending && canApproveRegistration ? (
+                    <div className="row g8 wrap">
+                      <Button
+                        variant="secondary"
+                        size="s"
+                        onClick={() => approveRegistrationMutation.mutate()}
+                        loading={approveRegistrationMutation.isPending}
+                      >
+                        <Icon name="approve" size={14} />
+                        Approve registration &amp; issue ticket
+                      </Button>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
+
+          {canAct && canVerify && registrationPending ? (
+            <div className="panel col g4">
+              <Checkbox
+                id="payment-approve-pending"
+                label="Approve this registration with verification"
+                checked={approvePending}
+                onChange={(changeEvent) => setApprovePending(changeEvent.target.checked)}
+              />
+              <p className="t-cap muted" style={{ margin: 0 }}>
+                Confirms the registration, issues the ticket, and queues its email in one step.
+              </p>
+            </div>
+          ) : null}
 
           {copy && action !== "verify" ? (
             <div className="panel col g8">

@@ -4,6 +4,7 @@ import { keepPreviousData, useMutation } from "@tanstack/react-query";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
+import { REPORT_PDFS, ReportPdfButton } from "@/components/events/report-pdf-button";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -196,16 +197,21 @@ function EventReportsContent() {
         title="Reports"
         description="All numbers come from the server; nothing is aggregated in the browser."
         actions={
-          canExport ? (
-            <Button
-              variant="secondary"
-              loading={exportCsv.isPending}
-              onClick={() => exportCsv.mutate()}
-            >
-              <Icon name="download" size={15} />
-              Export participants
-            </Button>
-          ) : null
+          <>
+            {Object.keys(REPORT_PDFS).map((kind) => (
+              <ReportPdfButton key={kind} kind={kind} eventId={eventId} departmentId={departmentId} />
+            ))}
+            {canExport ? (
+              <Button
+                variant="secondary"
+                loading={exportCsv.isPending}
+                onClick={() => exportCsv.mutate()}
+              >
+                <Icon name="download" size={15} />
+                Export CSV
+              </Button>
+            ) : null}
+          </>
         }
       />
       {eventId ? <EventTabs eventId={eventId} /> : null}

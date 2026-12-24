@@ -52,7 +52,7 @@ Permissions are `resource:action` keys (`permissions.key` in [ERD.md](ERD.md) §
 | `department` | `read`, `create`, `update`, `deactivate`, `manage_admin` |
 | `category` | `read`, `create`, `update`, `deactivate` |
 | `event` | `create`, `update_draft`, `submit`, `approve`, `reject`, `publish`, `cancel`, `complete`, `archive`, `read_public`, `read_assigned`, `read_dept`, `read_any`, `assign_staff` |
-| `registration` | `create_self`, `read_self`, `cancel_self`, `read_assigned`, `read_dept`, `read_participant_data`, `approve`, `reject`, `waitlist`, `export` |
+| `registration` | `create_self`, `read_self`, `read_assigned`, `read_dept`, `read_participant_data`, `approve`, `reject`, `export` |
 | `payment` | `submit_self`, `read_self`, `read_assigned`, `configure`, `verify`, `request_resubmission`, `add_note`, `record_refund`, `read_proof` |
 | `attendance` | `checkin`, `manual_checkin`, `correct`, `read_assigned` |
 | `committee` | `read_assigned`, `manage`, `manage_tasks`, `update_own_task` |
@@ -159,12 +159,12 @@ Legend inside tables: **✅** allowed · **—** denied · **?** `[OPEN]`, denie
 |---|---|---|---|---|---|---|
 | R-01 | Register (self) | Student; Guest (public events only `[OPEN D-11]`) | Self | Req (self) | Auto | User from token, never body. Event `PUBLISHED`, window open, eligibility, capacity, no duplicate. |
 | R-02 | Read own registrations | Student; Guest; any role for own records | Self | Req (self) | — | Only own rows. |
-| R-03 | Cancel own registration | Student; Guest | Self | Req (self) | Auto | Allowed only within event cancellation rules `[OPEN]`. Adjusts capacity atomically. |
+| R-03 | Cancel own registration | — | — | — | — | Not in this version. |
 | R-04 | Read event registrations | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req if Organizer | — | Dept Admin cannot read another department's event. |
 | R-05 | Read participant personal data | Super Admin; Dept Admin (own dept); Organizer (assigned); Committee (assigned, if granted) `?` | Department / Event | Req | — | Minimal fields; no payment proof; committee access `[OPEN D-25]`. |
 | R-06 | Approve registration | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req if Organizer | Yes | Only when event `requires_approval`; valid transition. |
 | R-07 | Reject registration | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req if Organizer | Yes | Reason required; frees capacity atomically. |
-| R-08 | Waitlist / promote from waitlist | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req if Organizer | Yes | Only if waiting list enabled `[OPEN D-B]`; capacity semantics per D-B. |
+| R-08 | Waitlist | — | — | — | — | Not in this version. |
 | R-09 | Export participant list | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req if Organizer | Yes | Approved fields only; CSV formula-injection safe; same authz as R-04. |
 | R-10 | Upload required documents (self) | Student; Guest | Self | Req (self) | Auto | Private media; type/size validated. |
 | R-11 | Read participant documents | Super Admin; Dept Admin (own dept); Organizer (assigned) | Department / Event | Req | Yes (access) | Private files; signed short-lived URLs. |
@@ -273,7 +273,7 @@ Every `Audit = Yes` row writes `audit_logs` (actor, action, target, timestamp, s
 
 - User create/update/deactivate; role assignment; department changes (U-07–U-13).
 - Event create/submit/approve/reject/publish/cancel/complete/archive; staff assignment (E-01–E-16).
-- Registration approve/reject/waitlist; capacity-affecting changes (R-06–R-09).
+- Registration approve/reject; capacity-affecting changes (R-06–R-09).
 - Payment config changes; **every** payment verification decision; refund records (P-01, P-05, PV-01–PV-04).
 - Proof/document staff access (F-01, F-02).
 - Attendance check-in (esp. manual) and corrections (A-02–A-04).

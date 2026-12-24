@@ -1,5 +1,6 @@
 "use client";
 
+import { Checkbox } from "./field";
 import { EmptyState } from "./state";
 
 function pageWindow(page, totalPages) {
@@ -23,6 +24,11 @@ export function DataTable({
   footer,
   ariaLabel,
   className = "",
+  selectable = false,
+  selectedKeys,
+  onSelectRow,
+  onSelectPage,
+  isRowSelectable = () => true,
 }) {
   const showEmpty = !loading && (!rows || rows.length === 0);
   const page = meta?.page ?? 1;
@@ -35,6 +41,29 @@ export function DataTable({
     if (rowKey && row?.[rowKey] !== undefined && row?.[rowKey] !== null) return row[rowKey];
     return row?.id ?? index;
   };
+  const isSelected = (key) =>
+    selectedKeys instanceof Set
+      ? selectedKeys.has(key)
+      : Array.isArray(selectedKeys) && selectedKeys.includes(key);
+  const selectableRows = selectable
+    ? (rows ?? []).filter((row, index) => isRowSelectable(row, keyFor(row, index)))
+    : [];
+  const allPageSelected =
+    selectableRows.length > 0 &&
+    selectableRows.every((row, index) => isSelected(keyFor(row, index)));
+
+  const headerCell = selectable ? (
+    <th className="sel" scope="col">
+      <Checkbox
+        id="dt-select-page"
+        label=""
+        aria-label="Select all rows on this page"
+        checked={allPageSelected}
+        disabled={selectableRows.length === 0}
+        onChange={(changeEvent) => onSelectPage?.(changeEvent.target.checked)}
+      />
+    </th>
+  ) : null;
 
   return (
     <div className={className}>
@@ -42,6 +71,7 @@ export function DataTable({
         <table className="dt wide" aria-label={ariaLabel ?? "Data table"} aria-busy={loading || undefined}>
           <thead>
             <tr>
+              {headerCell}
               {columns.map((column) => (
                 <th key={column.key} className={column.className} scope="col">
                   {column.label}
@@ -53,6 +83,7 @@ export function DataTable({
             {loading
               ? Array.from({ length: 5 }).map((_, rowIndex) => (
                   <tr key={`skeleton-${rowIndex}`}>
+                    {selectable ? <td className="sel" /> : null}
                     {columns.map((column) => (
                       <td
                         key={column.key}
@@ -68,19 +99,38 @@ export function DataTable({
                     ))}
                   </tr>
                 ))
-              : rows?.map((row, rowIndex) => (
-                  <tr key={keyFor(row, rowIndex)}>
-                    {columns.map((column) => (
-                      <td
-                        key={column.key}
-                        className={column.className}
-                        data-l={column.label || undefined}
-                      >
-                        {column.render ? column.render(row) : row[column.key]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+              : rows?.map((row, rowIndex) => {
+                  const key = keyFor(row, rowIndex);
+                  const canSelect = selectable && isRowSelectable(row, key);
+                  return (
+                    <tr key={key}>
+                      {selectable ? (
+                        <td className="sel">
+                          {canSelect ? (
+                            <Checkbox
+                              id={`dt-select-${key}`}
+                              label=""
+                              aria-label={`Select row ${rowIndex + 1}`}
+                              checked={isSelected(key)}
+                              onChange={(changeEvent) =>
+                                onSelectRow?.(key, changeEvent.target.checked)
+                              }
+                            />
+                          ) : null}
+                        </td>
+                      ) : null}
+                      {columns.map((column) => (
+                        <td
+                          key={column.key}
+                          className={column.className}
+                          data-l={column.label || undefined}
+                        >
+                          {column.render ? column.render(row) : row[column.key]}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
           </tbody>
         </table>
       </div>

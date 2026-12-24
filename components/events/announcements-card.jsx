@@ -15,8 +15,8 @@ import { describeError } from "@/lib/errors";
 import { formatRelativeTime } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
-export function AnnouncementsCard({ eventId }) {
-  const { can } = usePermissions();
+export function AnnouncementsCard({ eventId, departmentId }) {
+  const { canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [composerOpen, setComposerOpen] = useState(false);
@@ -52,7 +52,7 @@ export function AnnouncementsCard({ eventId }) {
         title="Announcements"
         description="In-app notices to confirmed registrants. No email is sent."
         action={
-          can("event:update") ? (
+          canForEvent("event:update", eventId, departmentId) ? (
             <Button
               variant="secondary"
               size="s"

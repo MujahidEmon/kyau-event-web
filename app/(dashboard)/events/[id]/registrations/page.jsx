@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { EventTabs } from "@/components/events/event-tabs";
+import { ReportPdfButton } from "@/components/events/report-pdf-button";
 import { PageHeader } from "@/components/layout/page-header";
 import { PaymentReviewDialog } from "@/components/payments/payment-review-dialog";
 import { StatusBadge } from "@/components/ui/badge";
@@ -243,7 +244,7 @@ export default function EventRegistrationsPage() {
               Details
             </Button>
           ) : null}
-          {canApproveReg && row.status === "PENDING" ? (
+          {canApproveReg && ["PENDING", "WAITLISTED"].includes(row.status) ? (
             <Button
               variant="secondary"
               size="sm"
@@ -253,7 +254,9 @@ export default function EventRegistrationsPage() {
               Approve
             </Button>
           ) : null}
-          {canRejectReg && row.status === "PENDING" ? (
+          {canRejectReg &&
+          ["PENDING", "APPROVED", "WAITLISTED"].includes(row.status) &&
+          row.paymentStatus !== "VERIFIED" ? (
             <Button variant="ghost" size="sm" onClick={() => setRejecting(row)}>
               Reject
             </Button>
@@ -291,16 +294,19 @@ export default function EventRegistrationsPage() {
         title={eventQuery.data ? `Registrations · ${eventQuery.data.title}` : "Registrations"}
         description="Approving a paid registration does not confirm it until the payment is verified."
         actions={
-          canExport ? (
-            <Button
-              variant="secondary"
-              onClick={() => exportCsv.mutate()}
-              loading={exportCsv.isPending}
-            >
-              <Icon name="download" size={15} />
-              Export CSV
-            </Button>
-          ) : null
+          <>
+            <ReportPdfButton kind="participants" eventId={eventId} departmentId={departmentId} />
+            {canExport ? (
+              <Button
+                variant="secondary"
+                onClick={() => exportCsv.mutate()}
+                loading={exportCsv.isPending}
+              >
+                <Icon name="download" size={15} />
+                Export CSV
+              </Button>
+            ) : null}
+          </>
         }
       />
 

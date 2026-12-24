@@ -79,9 +79,11 @@ describe("eventActions", () => {
     expect(missingEnd.complete).toBe(false);
   });
 
-  it("publishes only an APPROVED event", () => {
+  it("offers publish only for legacy APPROVED events with event:publish", () => {
     expect(eventActions(event("APPROVED"), only("event:publish")).publish).toBe(true);
-    expect(eventActions(event("SUBMITTED"), only("event:publish")).publish).toBe(false);
+    expect(eventActions(event("APPROVED"), deny).publish).toBe(false);
+    expect(eventActions(event("SUBMITTED"), allow).publish).toBe(false);
+    expect(eventActions(event("PENDING_SUPER_ADMIN_APPROVAL"), allow).publish).toBe(false);
   });
 
   it("offers the registration window only while PUBLISHED", () => {

@@ -378,7 +378,7 @@ function CertificateConfigForm({ eventId, initial, readOnly, onSaved, onError })
     enabled: initial?.enabled ?? false,
     title: initial?.title ?? "Certificate of Participation",
     bodyTemplate: initial?.bodyTemplate ?? "",
-    minAttendancePercentage: initial?.minAttendancePercentage ?? 0,
+    minAttendancePercentage: initial?.minAttendancePercentage || 100,
   });
 
   const save = useMutation({
@@ -387,7 +387,7 @@ function CertificateConfigForm({ eventId, initial, readOnly, onSaved, onError })
         enabled: form.enabled,
         title: form.title.trim(),
         ...(form.bodyTemplate.trim() ? { bodyTemplate: form.bodyTemplate.trim() } : {}),
-        minAttendancePercentage: Number(form.minAttendancePercentage || 0),
+        minAttendancePercentage: Number(form.minAttendancePercentage || 100),
       }),
     onSuccess: onSaved,
     onError: (mutationError) => onError(describeError(mutationError)),
@@ -428,7 +428,7 @@ function CertificateConfigForm({ eventId, initial, readOnly, onSaved, onError })
       <Field
         label="Minimum attendance (%)"
         htmlFor="certificate-attendance"
-        hint="Attendance is event-wide; attended = 100%, otherwise 0%."
+        hint="Only attendees with a recorded check-in receive certificates. Attended = 100%, otherwise 0%."
       >
         <Input
           id="certificate-attendance"

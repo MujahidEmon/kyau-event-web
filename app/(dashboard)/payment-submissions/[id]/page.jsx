@@ -9,12 +9,14 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Textarea } from "@/components/ui/field";
+import { Checkbox, Field, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { SkeletonDetail, SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { sendTicketEmail } from "@/lib/api/attendance";
+import { approveRegistration } from "@/lib/api/registrations";
 import {
   addSubmissionNote,
   getProof,
@@ -51,6 +53,7 @@ export default function PaymentSubmissionPage() {
 
   const [action, setAction] = useState(null);
   const [text, setText] = useState("");
+  const [approvePending, setApprovePending] = useState(true);
 
   const submissionQuery = useAuthedQuery({
     queryKey: queryKeys.submission(id),
@@ -58,6 +61,7 @@ export default function PaymentSubmissionPage() {
     enabled: Boolean(id),
   });
   const submission = submissionQuery.data;
+  const registrationPending = submission?.registration?.status === "PENDING";
 
   const proofQuery = useAuthedQuery({
     queryKey: queryKeys.submissionProof(id),
@@ -98,7 +102,9 @@ export default function PaymentSubmissionPage() {
       const trimmed = text.trim();
       switch (action) {
         case "verify":
-          return verifySubmission(id, trimmed || undefined);
+          return verifySubmission(id, trimmed || undefined, {
+            approvePending: registrationPending && approvePending,
+          });
         case "reject":
           return rejectSubmission(id, trimmed);
         case "resubmission":
@@ -109,13 +115,60 @@ export default function PaymentSubmissionPage() {
           throw new Error("Unknown action");
       }
     },
-    onSuccess: () => {
-      toast.ok(ACTION_COPY[action]?.label ?? "Done");
+    onSuccess: (data) => {
+      if (action === "verify") {
+        const confirmed = data?.registration?.status === "CONFIRMED";
+        toast.ok(
+          confirmed ? "Payment verified — registration confirmed" : "Payment verified",
+          confirmed
+            ? "The ticket was issued and its email is queued."
+            : "The registration is still pending approval.",
+        );
+      } else {
+        toast.ok(ACTION_COPY[action]?.label ?? "Done");
+      }
       setAction(null);
       setText("");
       invalidate();
     },
     onError: (mutationError) => toast.error("Could not update", describeError(mutationError)),
+  });
+
+  const approveRegistrationMutation = useMutation({
+    mutationFn: () => approveRegistration(submission.registrationId),
+    onSuccess: () => {
+      toast.ok("Registration approved", "The ticket is issued and its email is queued.");
+      invalidate();
+    },
+    onError: (mutationError) =>
+      toast.error("Could not approve registration", describeError(mutationError)),
+  });
+
+  const sendTicket = useMutation({
+    mutationFn: () => sendTicketEmail(submission.registrationId),
+    onSuccess: (data) => {
+      if (data?.queued === false) {
+        toast.error("Could not send ticket", "Please try again in a moment.");
+        return;
+      }
+      if (!data?.providerConfigured) {
+        toast.warn(
+          "Email provider not configured",
+          "Add RESEND_API_KEY on the server to send ticket emails.",
+        );
+        return;
+      }
+      if (data?.status === "SENT") {
+        toast.ok("Ticket sent", "Ticket email sent to the participant.");
+        return;
+      }
+      if (data?.lastError) {
+        toast.error("Ticket email was not delivered", data.lastError);
+        return;
+      }
+      toast.ok("Ticket queued", "Delivery will be retried automatically if needed.");
+    },
+    onError: (mutationError) => toast.error("Could not send ticket", describeError(mutationError)),
   });
 
   if (submissionQuery.isPending) {
@@ -142,6 +195,14 @@ export default function PaymentSubmissionPage() {
   const canRequestResubmission = canForEvent("payment:request_resubmission", eventId, departmentId);
   const canAddNote =
     canVerify && canForEvent("payment:add_note", eventId, departmentId);
+  const canApproveRegistration = canForEvent("registration:approve", eventId, departmentId);
+  const canSendTicket =
+    canForEvent("event:update", eventId, departmentId) ||
+    canVerify ||
+    canApproveRegistration;
+  const ticketReady =
+    submission.status === "VERIFIED" && submission.registration?.status === "CONFIRMED";
+  const ticketPending = submission.status === "VERIFIED" && !ticketReady;
   const minText = action === "note" ? 1 : 5;
 
   return (
@@ -175,7 +236,13 @@ export default function PaymentSubmissionPage() {
             {canVerify && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
               <Button onClick={() => setAction("verify")}>
                 <Icon name="approve" size={15} />
-                Verify
+                {registrationPending ? "Verify & approve" : "Verify"}
+              </Button>
+            ) : null}
+            {ticketReady && canSendTicket ? (
+              <Button onClick={() => sendTicket.mutate()} loading={sendTicket.isPending}>
+                <Icon name="send" size={14} />
+                Send Ticket
               </Button>
             ) : null}
             {canReject && ["SUBMITTED", "UNDER_REVIEW"].includes(submission.status) ? (
@@ -336,6 +403,40 @@ export default function PaymentSubmissionPage() {
             <Link className="btn secondary s" href={`/registrations/${submission.registrationId}`}>
               Open registration
             </Link>
+            {ticketReady || ticketPending ? (
+              <div className="panel col g8 mt12">
+                <div className="row g8">
+                  <Icon name="ticket" size={15} />
+                  <span className="t-sm strong">
+                    {ticketReady ? "Ticket ready" : "Payment verified"}
+                  </span>
+                </div>
+                {ticketReady ? (
+                  <p className="t-cap muted" style={{ margin: 0 }}>
+                    The ticket is issued and its email is queued automatically.
+                  </p>
+                ) : (
+                  <>
+                    <p className="t-cap muted" style={{ margin: 0 }}>
+                      {registrationPending
+                        ? "The registration is still pending approval. Approve it to issue the ticket and queue its email."
+                        : "The registration is not confirmed yet."}
+                    </p>
+                    {registrationPending && canApproveRegistration ? (
+                      <Button
+                        variant="secondary"
+                        size="s"
+                        onClick={() => approveRegistrationMutation.mutate()}
+                        loading={approveRegistrationMutation.isPending}
+                      >
+                        <Icon name="approve" size={14} />
+                        Approve registration &amp; issue ticket
+                      </Button>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
           </Card>
         </div>
       </div>
@@ -346,7 +447,9 @@ export default function PaymentSubmissionPage() {
         title={copy?.label ?? "Review"}
         description={
           action === "verify"
-            ? "Verifying may confirm the registration if approval is already satisfied."
+            ? registrationPending
+              ? "Approving with verification confirms the registration, issues the ticket, and queues its email."
+              : "Verifying may confirm the registration if approval is already satisfied."
             : action === "note"
               ? "Internal note — recorded in the audit log and not shown to the participant."
               : "This is recorded on the submission and shown to the participant."
@@ -366,11 +469,28 @@ export default function PaymentSubmissionPage() {
               disabled={copy?.required ? text.trim().length < minText : false}
               onClick={() => submitAction.mutate()}
             >
-              {copy?.label ?? "Confirm"}
+              {action === "verify"
+                ? registrationPending && approvePending
+                  ? "Verify & approve"
+                  : "Verify payment"
+                : copy?.label ?? "Confirm"}
             </Button>
           </>
         }
       >
+        {action === "verify" && registrationPending ? (
+          <div className="panel col g4">
+            <Checkbox
+              id="submission-approve-pending"
+              label="Approve this registration with verification"
+              checked={approvePending}
+              onChange={(changeEvent) => setApprovePending(changeEvent.target.checked)}
+            />
+            <p className="t-cap muted" style={{ margin: 0 }}>
+              Confirms the registration, issues the ticket, and queues its email in one step.
+            </p>
+          </div>
+        ) : null}
         <Field
           label={action === "note" ? "Note" : action === "verify" ? "Note (optional)" : "Reason"}
           htmlFor="review-text"

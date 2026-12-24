@@ -119,7 +119,7 @@ keys. `SUPER_ADMIN` resolves to `*` server-side and receives the full list.
 | category | `read`, `create`, `update`, `deactivate` |
 | event | `create`, `update_draft`, `update`, `submit`, `hod_approve`, `hod_reject`, `approve`, `reject`, `publish`, `cancel`, `complete`, `archive`, `read_public`, `read_assigned`, `read_dept`, `read_any`, `assign_staff` |
 | venue | `read`, `manage`, `request`, `approve`, `cancel`, `read_allocations` |
-| registration | `create_self`, `read_self`, `cancel_self`, `read_assigned`, `read_dept`, `read_participant_data`, `approve`, `reject`, `waitlist`, `export` |
+| registration | `create_self`, `read_self`, `read_assigned`, `read_dept`, `read_participant_data`, `approve`, `reject`, `export` |
 | payment | `submit_self`, `read_self`, `read_assigned`, `configure`, `verify`, `reject`, `request_resubmission`, `add_note`, `read_proof` |
 | attendance | `checkin`, `manual_checkin`, `correct`, `read_assigned` |
 | committee | `read_assigned`, `manage`, `manage_tasks`, `update_own_task` |
@@ -144,7 +144,7 @@ as "all".
 `event:complete`, `event:archive`, `event:read_dept`, `event:assign_staff`,
 `venue:read`, `venue:request`, `venue:cancel`, `venue:read_allocations`,
 `registration:read_dept`, `registration:read_participant_data`,
-`registration:approve`, `registration:reject`, `registration:waitlist`,
+`registration:approve`, `registration:reject`,
 `registration:export`, `payment:configure`, `attendance:correct`,
 `attendance:read_assigned`, `committee:manage`, `committee:manage_tasks`,
 `committee:read_assigned`, `report:read_assigned`, `report:read_dept`,
@@ -161,7 +161,7 @@ Intentionally **not** granted: `user:create`, `user:assign_role` (D-H),
 event assignment.
 
 **STUDENT / GUEST** (self): `user:read_self`, `user:update_self`,
-`registration:create_self`, `registration:read_self`, `registration:cancel_self`,
+`registration:create_self`, `registration:read_self`,
 `payment:submit_self`, `payment:read_self`, `certificate:read_self`,
 `feedback:submit_self`, `venue:read`.
 
@@ -175,7 +175,7 @@ Assignments are created by someone with `event:assign_staff` via
 
 | Assignment type | Notable grants |
 |---|---|
-| `ORGANIZER` | event update/submit/cancel/complete/archive, `event:read_assigned`, `event:assign_staff`, registration read/approve/reject/waitlist/export, `payment:configure`, `payment:read_assigned`, `payment:add_note`, `attendance:checkin`, `attendance:manual_checkin`, `attendance:correct`, `attendance:read_assigned`, committee manage, `report:read_assigned`, `report:export`, `feedback:read_summary`, `certificate:issue`/`revoke`, venue read/allocations |
+| `ORGANIZER` | event update/submit/cancel/complete/archive, `event:read_assigned`, `event:assign_staff`, registration read/approve/reject/export, `payment:configure`, `payment:read_assigned`, `payment:add_note`, `attendance:checkin`, `attendance:manual_checkin`, `attendance:correct`, `attendance:read_assigned`, committee manage, `report:read_assigned`, `report:export`, `feedback:read_summary`, `certificate:issue`/`revoke`, venue read/allocations |
 | `PAYMENT_VERIFIER` | `payment:read_assigned`, `payment:verify`, `payment:reject`, `payment:request_resubmission`, `payment:add_note`, `payment:read_proof` |
 | `SCANNER` | `attendance:checkin`, `attendance:manual_checkin`, `attendance:read_assigned` |
 | `COMMITTEE_LEAD` | `committee:read_assigned`, `committee:manage_tasks`, `committee:update_own_task`, `attendance:read_assigned` |
@@ -212,7 +212,7 @@ envelope and centralized error handling.
 | departments | CRUD, status, department scoping |
 | event-categories | The six approved categories |
 | events | Events, lifecycle transitions, sessions, speakers, staff assignments, registration window |
-| registrations | Self-registration, custom forms, approval/rejection/waitlist/cancel, history |
+| registrations | Self-registration, custom forms, approval/rejection, history (no waiting list, self-cancellation or refunds in this version) |
 | payments | Per-event config, method accounts, submissions, review decisions |
 | attendance | Tickets, QR check-in, manual check-in, corrections |
 | venues | Room catalogue, allocation request/approval with overlap-proof bookings |

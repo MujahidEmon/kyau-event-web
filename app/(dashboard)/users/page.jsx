@@ -74,6 +74,7 @@ function UsersContent() {
   const [copyOnce, setCopyOnce] = useState(null);
   const [manage, setManage] = useState(null);
   const [grantRoleId, setGrantRoleId] = useState("");
+  const [grantDepartmentId, setGrantDepartmentId] = useState("");
   const [confirmStatus, setConfirmStatus] = useState(null);
   const [resetResult, setResetResult] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -152,7 +153,11 @@ function UsersContent() {
   });
 
   const grant = useMutation({
-    mutationFn: ({ userId, roleId }) => assignUserRole(userId, { roleId }),
+    mutationFn: ({ userId, roleId, departmentId }) =>
+      assignUserRole(userId, {
+        roleId,
+        ...(departmentId ? { departmentId } : {}),
+      }),
     onSuccess: (result) => {
       toast.ok("Role granted");
       setGrantRoleId("");
@@ -172,11 +177,19 @@ function UsersContent() {
     onError: (mutationError) => toast.error("Could not grant role", describeError(mutationError)),
   });
 
-  const unassignedRoles = selectableRoles.filter(
-    (role) =>
-      !(manage?.roles ?? []).some((assigned) => assigned.name === role.name) &&
-      (role.scopeType !== "DEPARTMENT" || Boolean(manage?.department?.id)),
-  );
+  const grantDepartment = grantDepartmentId || manage?.department?.id || "";
+  const unassignedRoles = selectableRoles.filter((role) => {
+    const targetDepartment = role.scopeType === "DEPARTMENT" ? grantDepartment : null;
+    if (role.scopeType === "DEPARTMENT" && !targetDepartment) return false;
+    return !(manage?.roles ?? []).some(
+      (assigned) =>
+        assigned.name === role.name &&
+        (assigned.departmentId ?? null) === (targetDepartment ?? null),
+    );
+  });
+  const selectedGrantRole = selectableRoles.find((role) => role.id === grantRoleId);
+  const grantNeedsDepartment = selectedGrantRole?.scopeType === "DEPARTMENT";
+  const departmentOptions = departments.data?.items ?? [];
 
   const update = useMutation({
     mutationFn: () => {
@@ -281,6 +294,7 @@ function UsersContent() {
             onClick={() => {
               setEditOpen(false);
               setGrantRoleId("");
+              setGrantDepartmentId(row.department?.id ?? "");
               setManage(row);
             }}
           >
@@ -609,7 +623,11 @@ function UsersContent() {
                       {roleLabel(userRole.name)}
                     </Badge>
                     {userRole.departmentId ? (
-                      <span className="t-cap muted">department-scoped</span>
+                      <span className="t-cap muted">
+                        {departmentOptions.find(
+                          (department) => department.id === userRole.departmentId,
+                        )?.code ?? "department-scoped"}
+                      </span>
                     ) : null}
                   </span>
                   {can("user:assign_role") ? (
@@ -628,6 +646,31 @@ function UsersContent() {
           ) : (
             <p className="t-cap muted">No role assigned.</p>
           )}
+          {canAssignRoles ? (
+            <div className="mt8">
+              <Field
+                label="Department for department-scoped roles"
+                htmlFor="grant-department"
+                hint="HOD and Faculty bind to this department. You can grant the same role for another department by selecting it here."
+              >
+                <Select
+                  id="grant-department"
+                  value={grantDepartment}
+                  onChange={(event) => {
+                    setGrantDepartmentId(event.target.value);
+                    setGrantRoleId("");
+                  }}
+                >
+                  <option value="">Select a department…</option>
+                  {departmentOptions.map((department) => (
+                    <option key={department.id} value={department.id}>
+                      {department.code} · {department.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+          ) : null}
           {canAssignRoles && unassignedRoles.length ? (
             <div className="row g8 mt8 wrap">
               <Select
@@ -646,12 +689,13 @@ function UsersContent() {
               <Button
                 size="s"
                 variant="secondary"
-                disabled={!grantRoleId}
+                disabled={!grantRoleId || (grantNeedsDepartment && !grantDepartment)}
                 loading={grant.isPending}
                 onClick={() =>
                   grant.mutate({
                     userId: manage.id,
                     roleId: grantRoleId,
+                    ...(grantNeedsDepartment ? { departmentId: grantDepartment } : {}),
                   })
                 }
               >
@@ -665,9 +709,10 @@ function UsersContent() {
               {describeError(roleCatalog.error)}
             </p>
           ) : null}
-          {canAssignRoles && !manage?.department?.id ? (
+          {canAssignRoles && !manage?.department?.id && !grantDepartment ? (
             <p className="help" style={{ marginTop: 8 }}>
-              Department-scoped roles (HOD, Faculty) need the user to belong to a department first.
+              Department-scoped roles (HOD, Faculty) need a department selected above. The primary
+              department can remain unassigned.
             </p>
           ) : null}
         </div>

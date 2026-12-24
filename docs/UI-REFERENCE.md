@@ -61,7 +61,7 @@ them from partial pages.
 | `event-new` | `/events/new` | Sectioned form, date-window hints, venue picker, approval/waitlist switches | Map exactly to §4.1; do not invent fields such as event code |
 | `venues` | `/venues`, `/venues/requests` | Catalogue cards/table, `booked` state, next booking, request queue | Only Super Admin sees add/edit/approve; Dept Admin sees request/cancel |
 | `registrations` | `/events/[id]/registrations` | Status tabs, payment badge, approve/reject actions, bulk affordances | Bulk actions are not in the API; send one request per row |
-| `payments` | `/events/[id]/payments`, `/payments` | Queue, amount, reference, proof viewer, verify/reject/resubmission dialog | Proof may have no URL; show metadata |
+| `payments` | `/events/[id]/payments`, `/payments` | Search, 50-row queue, row selection, bulk verify, review dialog with verify-and-approve + Send Ticket + next submission | Proof may have no URL; show metadata. `approvePending` on verify confirms a pending registration and issues the ticket |
 | `checkin` | `/checkin` | Large scan target, manual token entry, success/error result panel, recent scans | Use `qrPayload`; ticket tokens rotate |
 | `certificates` | `/events/[id]/certificates` | Config card, issued list, issue/revoke/reissue, public verification hint | PDF download needs the Bearer header |
 | `feedback` | `/events/[id]/feedback` | Form builder, question types, summary charts | No anonymous mode; summary is aggregate-only |

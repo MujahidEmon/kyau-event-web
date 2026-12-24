@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -14,12 +14,14 @@ import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icons";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { getCertificateConfig, putCertificateConfig } from "@/lib/api/certificates";
 import { listCategories } from "@/lib/api/categories";
 import { listDepartments } from "@/lib/api/departments";
 import { createEvent, updateEvent } from "@/lib/api/events";
 import { getMediaContent, uploadMedia } from "@/lib/api/media";
 import { putPaymentConfig } from "@/lib/api/payments";
 import { listVenues } from "@/lib/api/venues";
+import { VenueBookingNote } from "@/components/events/venue-booking-note";
 import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError, fieldErrors } from "@/lib/errors";
 import { formatNumber, fromDateTimeInput, toDateTimeInput } from "@/lib/format";
@@ -46,6 +48,7 @@ const schema = z
     facultyRegistrationEnabled: z.boolean(),
     studentsMustRegister: z.boolean(),
     attendanceMandatory: z.boolean(),
+    hasCertificate: z.boolean(),
     feeAmount: z.coerce
       .number()
       .min(0, "Fee cannot be negative.")
@@ -133,7 +136,7 @@ function defaultsFor(event, me) {
     visibility: event?.visibility ?? "PUBLIC",
     audience: event?.audience ?? "UNIVERSITY",
     venue: event?.venue ?? "",
-    venueId: event?.venueId ?? "",
+    venueId: event?.venueId ?? (event?.venue ? "__current_venue__" : ""),
     timezone: event?.timezone ?? "Asia/Dhaka",
     startAt: toDateTimeInput(event?.startAt) || toDateTimeInput(start),
     endAt: toDateTimeInput(event?.endAt) || toDateTimeInput(end),
@@ -144,6 +147,7 @@ function defaultsFor(event, me) {
     facultyRegistrationEnabled: event?.facultyRegistrationEnabled ?? false,
     studentsMustRegister: event?.studentsMustRegister ?? true,
     attendanceMandatory: event?.attendanceMandatory ?? false,
+    hasCertificate: Boolean(event?.certificateConfig?.enabled),
     ...paymentStateFromConfig(event?.paymentConfig),
     contactEmail: event?.contactEmail ?? "",
     contactPhone: event?.contactPhone ?? "",
@@ -155,14 +159,20 @@ export function EventForm({ mode = "create", event = null }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const { me, reload } = useAuth();
-  const { can } = usePermissions();
+  const { can, canForEvent } = usePermissions();
   const centralAdmin = isCentralAdminCapability(can);
   const globalEventAdmin = centralAdmin || isSuperAdminCapability(can);
+  const scopedOrGlobal = (key) =>
+    mode === "edit" && event?.id
+      ? canForEvent(key, event.id, event.departmentId)
+      : can(key);
   const canConfigurePayments =
     centralAdmin ||
-    can("payment:configure") ||
-    can("event:create") ||
-    can("event:update");
+    scopedOrGlobal("payment:configure") ||
+    scopedOrGlobal("event:create") ||
+    scopedOrGlobal("event:update");
+  const canConfigureCertificates =
+    centralAdmin || scopedOrGlobal("event:create") || scopedOrGlobal("event:update");
   const [formError, setFormError] = useState(null);
   const [coverMediaId, setCoverMediaId] = useState(event?.coverMediaId ?? "");
   const [uploading, setUploading] = useState(false);
@@ -206,6 +216,10 @@ export function EventForm({ mode = "create", event = null }) {
   } = useForm({
     resolver: zodResolver(schema),
     defaultValues: defaultsFor(event, me),
+  });
+  const [bookingVenueId, bookingStart, bookingEnd] = useWatch({
+    control,
+    name: ["venueId", "startAt", "endAt"],
   });
 
   // Load a preview for an existing saved cover image (EVENT_COVER files are
@@ -289,9 +303,6 @@ export function EventForm({ mode = "create", event = null }) {
       // timestamp verbatim when a datetime-local input was not edited (the
       // input drops seconds, which would otherwise look like a date change).
       const payload = {};
-      // Waiting list is not part of the first release; clear the flag if an
-      // older draft still carries it.
-      if (event.allowWaitlist) payload.allowWaitlist = false;
       const scalarFields = [
         "title",
         "description",
@@ -317,7 +328,11 @@ export function EventForm({ mode = "create", event = null }) {
       }
       const nextVenue = values.venue?.trim() ?? "";
       if (nextVenue !== (initial.venue ?? "")) payload.venue = nextVenue;
-      if (values.venueId !== initial.venueId && values.venueId) payload.venueId = values.venueId;
+      const nextVenueId =
+        values.venueId === "__current_venue__" ? "" : (values.venueId ?? "");
+      if (nextVenueId !== (event?.venueId ?? "")) {
+        payload.venueId = nextVenueId || null;
+      }
       const nextEmail = values.contactEmail?.trim() ?? "";
       if (nextEmail !== (initial.contactEmail ?? "") && nextEmail) payload.contactEmail = nextEmail;
       const nextPhone = values.contactPhone?.trim() ?? "";
@@ -329,8 +344,11 @@ export function EventForm({ mode = "create", event = null }) {
       const paymentBody = paymentPayloadFromValues(values);
       const feeChanged =
         canConfigurePayments && paymentChanged(values, event.paymentConfig);
+      const certificateChanged =
+        canConfigureCertificates &&
+        Boolean(values.hasCertificate) !== Boolean(event.certificateConfig?.enabled);
 
-      if (Object.keys(payload).length === 0 && !feeChanged) {
+      if (Object.keys(payload).length === 0 && !feeChanged && !certificateChanged) {
         toast.info?.("No changes", "Nothing has changed yet.");
         return;
       }
@@ -347,8 +365,27 @@ export function EventForm({ mode = "create", event = null }) {
             toast.error("Fee could not be saved", describeError(feeError));
           }
         }
+        if (certificateChanged) {
+          try {
+            const existingConfig = await getCertificateConfig(event.id).catch(() => null);
+            await putCertificateConfig(event.id, {
+              enabled: Boolean(values.hasCertificate),
+              title: existingConfig?.title || "Certificate of Participation",
+              minAttendancePercentage: existingConfig?.minAttendancePercentage || 100,
+              ...(existingConfig?.bodyTemplate
+                ? { bodyTemplate: existingConfig.bodyTemplate }
+                : {}),
+            });
+          } catch (certError) {
+            toast.error(
+              "Certificate settings could not be saved",
+              describeError(certError),
+            );
+          }
+        }
         queryClient.invalidateQueries({ queryKey: ["events"] });
         queryClient.invalidateQueries({ queryKey: ["event", saved.id] });
+        queryClient.invalidateQueries({ queryKey: ["certificate-config", event.id] });
         queryClient.invalidateQueries({ queryKey: queryKeys.paymentConfig(event.id) });
         toast.ok("Event updated");
         router.push(`/events/${saved.id}`);
@@ -375,7 +412,6 @@ export function EventForm({ mode = "create", event = null }) {
       registrationCloseAt: fromDateTimeInput(values.registrationCloseAt),
       capacity: Number(values.capacity),
       requiresApproval: Boolean(values.requiresApproval),
-      allowWaitlist: false,
       facultyRegistrationEnabled: Boolean(values.facultyRegistrationEnabled),
       studentsMustRegister: Boolean(values.studentsMustRegister),
       attendanceMandatory: Boolean(values.attendanceMandatory),
@@ -384,7 +420,9 @@ export function EventForm({ mode = "create", event = null }) {
       body.departmentId = values.departmentId.trim();
     }
     if (values.venue?.trim()) body.venue = values.venue.trim();
-    if (values.venueId) body.venueId = values.venueId;
+    if (values.venueId && values.venueId !== "__current_venue__") {
+      body.venueId = values.venueId;
+    }
     if (coverMediaId) body.coverMediaId = coverMediaId;
     if (values.contactEmail?.trim()) body.contactEmail = values.contactEmail.trim();
     if (values.contactPhone?.trim()) body.contactPhone = values.contactPhone.trim();
@@ -398,8 +436,23 @@ export function EventForm({ mode = "create", event = null }) {
           toast.error("Event created, but fee could not be saved", describeError(feeError));
         }
       }
+      if (canConfigureCertificates && values.hasCertificate) {
+        try {
+          await putCertificateConfig(saved.id, {
+            enabled: true,
+            title: "Certificate of Participation",
+            minAttendancePercentage: 100,
+          });
+        } catch (certError) {
+          toast.error(
+            "Event created, but certificate settings could not be saved",
+            describeError(certError),
+          );
+        }
+      }
       queryClient.invalidateQueries({ queryKey: ["events"] });
       queryClient.invalidateQueries({ queryKey: ["event", saved.id] });
+      queryClient.invalidateQueries({ queryKey: ["certificate-config", saved.id] });
       queryClient.invalidateQueries({ queryKey: queryKeys.paymentConfig(saved.id) });
       // The backend auto-assigns the central Admin to the new event. Refresh the
       // principal so scoped event actions are available immediately.
@@ -469,8 +522,8 @@ export function EventForm({ mode = "create", event = null }) {
         <div className="banner warn" style={{ marginBottom: 12 }}>
           <Icon name="alert" size={15} />
           <span>
-            Registrations exist, so dates and capacity are locked by the server
-            (<span className="mono">event_locked_after_registrations</span>).
+            People have registered, so the event dates are locked. You can still move the
+            registration deadline and change the capacity.
           </span>
         </div>
       ) : null}
@@ -480,7 +533,8 @@ export function EventForm({ mode = "create", event = null }) {
           <span>
             This event is already approved or published. Changing its title, category, venue,
             dates, capacity, audience or visibility sends it back for approval (HOD review for
-            faculty-created events, Super Admin review for admin/HOD-created events).
+            faculty-created events, Super Admin review for admin/HOD-created events). Final
+            approval publishes it again automatically.
           </span>
         </div>
       ) : null}
@@ -642,37 +696,54 @@ export function EventForm({ mode = "create", event = null }) {
             />
           </div>
 
-          <div className="grid g-2">
-            <Field label="Venue (free text)" htmlFor="event-venue" error={errors.venue?.message}>
-              <Input id="event-venue" placeholder="Main Auditorium" {...register("venue")} />
-            </Field>
-            <Controller
-              control={control}
-              name="venueId"
-              render={({ field }) => (
-                <Field
-                  label="Managed room"
-                  htmlFor="event-venue-id"
-                  hint="Publishing requires an approved room allocation when one is set."
+          <Controller
+            control={control}
+            name="venueId"
+            render={({ field }) => (
+              <Field
+                label="Venue"
+                htmlFor="event-venue-id"
+                hint="Choose a campus venue. Leave it as to be announced if the room is not confirmed yet."
+                error={errors.venueId?.message || errors.venue?.message}
+              >
+                <Select
+                  id="event-venue-id"
+                  value={field.value ?? ""}
+                  onChange={(changeEvent) => {
+                    const nextId = changeEvent.target.value;
+                    field.onChange(changeEvent);
+                    if (nextId === "__current_venue__") {
+                      setValue("venue", event?.venue ?? "", { shouldDirty: false });
+                      return;
+                    }
+                    const picked = (venues.data?.items ?? []).find(
+                      (venue) => venue.id === nextId,
+                    );
+                    setValue("venue", picked?.name ?? "", { shouldDirty: true });
+                  }}
+                  onBlur={field.onBlur}
                 >
-                  <Select
-                    id="event-venue-id"
-                    value={field.value ?? ""}
-                    onChange={field.onChange}
-                    onBlur={field.onBlur}
-                  >
-                    <option value="">No managed room</option>
-                    {(venues.data?.items ?? []).map((venue) => (
-                      <option key={venue.id} value={venue.id}>
-                        {venue.name}
-                        {venue.booked ? " · booked" : ""}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              )}
-            />
-          </div>
+                  <option value="">To be announced</option>
+                  {event?.venue && !event?.venueId ? (
+                    <option value="__current_venue__">{event.venue}</option>
+                  ) : null}
+                  {(venues.data?.items ?? []).map((venue) => (
+                    <option key={venue.id} value={venue.id}>
+                      {venue.name}
+                      {venue.location ? ` · ${venue.location}` : ""}
+                      {venue.booked ? " · booked" : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          />
+          <VenueBookingNote
+            venueId={bookingVenueId}
+            startAt={bookingStart}
+            endAt={bookingEnd}
+            eventId={event?.id}
+          />
 
           <div className="grid g-2">
             <Controller
@@ -754,7 +825,6 @@ export function EventForm({ mode = "create", event = null }) {
                     value={field.value}
                     onChange={field.onChange}
                     onBlur={field.onBlur}
-                    disabled={locked}
                     invalid={Boolean(fieldState.error)}
                   />
                 </Field>
@@ -766,14 +836,13 @@ export function EventForm({ mode = "create", event = null }) {
             <Field
               label="Capacity"
               htmlFor="event-capacity"
-              hint="Must be at least 1."
+              hint={locked ? "Cannot be lower than the seats already taken." : "Must be at least 1."}
               error={errors.capacity?.message}
             >
               <Input
                 id="event-capacity"
                 type="number"
                 min={1}
-                disabled={locked}
                 {...register("capacity")}
               />
             </Field>
@@ -838,6 +907,21 @@ export function EventForm({ mode = "create", event = null }) {
                 />
               )}
             />
+            {canConfigureCertificates ? (
+              <Controller
+                control={control}
+                name="hasCertificate"
+                render={({ field }) => (
+                  <Switch
+                    id="event-has-certificate"
+                    label="Has certificate"
+                    description="Attendees who check in receive a PDF certificate by email after the event is completed."
+                    checked={Boolean(field.value)}
+                    onChange={(changeEvent) => field.onChange(changeEvent.target.checked)}
+                  />
+                )}
+              />
+            ) : null}
           </div>
 
           <div className="grid g-2">

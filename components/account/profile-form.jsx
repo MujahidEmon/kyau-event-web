@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
@@ -21,6 +21,7 @@ export function ProfileForm({ me }) {
     handleSubmit,
     setError,
     reset,
+    control,
     formState: { errors, isSubmitting, isDirty },
   } = useForm({
     resolver: zodResolver(profileSchema),
@@ -28,8 +29,12 @@ export function ProfileForm({ me }) {
       fullName: me?.fullName ?? "",
       email: me?.email ?? "",
       phone: me?.phone ?? "",
+      currentPassword: "",
     },
   });
+  const savedEmail = (me?.email ?? "").toLowerCase();
+  const typedEmail = useWatch({ control, name: "email" }) ?? "";
+  const emailChanged = typedEmail.trim().toLowerCase() !== savedEmail;
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
@@ -39,6 +44,13 @@ export function ProfileForm({ me }) {
       email: values.email.trim().toLowerCase(),
       phone: phone ? phone : null,
     };
+    if (body.email !== savedEmail) {
+      if (!values.currentPassword) {
+        setError("currentPassword", { message: "Enter your current password to change your email." });
+        return;
+      }
+      body.currentPassword = values.currentPassword;
+    }
 
     try {
       const updated = await updateMe(body);
@@ -47,6 +59,7 @@ export function ProfileForm({ me }) {
         fullName: updated?.fullName ?? body.fullName,
         email: updated?.email ?? body.email,
         phone: updated?.phone ?? "",
+        currentPassword: "",
       });
       toast.ok("Profile updated", "Your changes are saved.");
     } catch (error) {
@@ -63,6 +76,10 @@ export function ProfileForm({ me }) {
       }
       if (mapped.email) {
         setError("email", { type: "server", message: mapped.email });
+        used = true;
+      }
+      if (mapped.currentPassword) {
+        setError("currentPassword", { type: "server", message: mapped.currentPassword });
         used = true;
       }
       if (mapped.phone) {
@@ -105,6 +122,23 @@ export function ProfileForm({ me }) {
           {...register("email")}
         />
       </Field>
+
+      {emailChanged ? (
+        <Field
+          label="Current password"
+          htmlFor="profile-current-password"
+          error={errors.currentPassword?.message}
+          hint="Needed because your email is also your sign-in name."
+        >
+          <Input
+            id="profile-current-password"
+            type="password"
+            autoComplete="current-password"
+            invalid={Boolean(errors.currentPassword)}
+            {...register("currentPassword")}
+          />
+        </Field>
+      ) : null}
 
       <Field
         label="Contact no"

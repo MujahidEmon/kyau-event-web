@@ -15,6 +15,7 @@ import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { uploadMedia } from "@/lib/api/media";
 import { submitPayment } from "@/lib/api/payments";
 import { createRegistration, listFormFields } from "@/lib/api/registrations";
+import { getTour } from "@/lib/api/tours";
 import { useAuth } from "@/lib/auth-context";
 import { describeError, toApiError } from "@/lib/errors";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -166,8 +167,12 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   const paymentIdempotencyRef = useRef(null);
 
   const isPaid = Boolean(event?.paymentConfig?.isPaid);
-  const steps = isPaid ? PAID_STEPS : STEPS;
-  const reviewStep = isPaid ? 3 : 2;
+  const capacity = Number(event?.capacity) || 0;
+  const registered = Number(event?.registeredCount) || 0;
+  const full = capacity > 0 && registered >= capacity;
+  const collectingPayment = isPaid;
+  const steps = collectingPayment ? PAID_STEPS : STEPS;
+  const reviewStep = collectingPayment ? 3 : 2;
 
   const [step, setStep] = useState(0);
   const [values, setValues] = useState({});
@@ -179,6 +184,10 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   const [submittedRegistration, setSubmittedRegistration] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState("BKASH");
   const [paymentInfo, setPaymentInfo] = useState("");
+  const [paymentReference, setPaymentReference] = useState("");
+  const [tourConsent, setTourConsent] = useState(false);
+  // The server has the last word, in case the tour details could not be loaded.
+  const [tourConsentDemanded, setTourConsentDemanded] = useState(false);
   const [paymentProof, setPaymentProof] = useState({ mediaId: "", name: "" });
   const [paymentProofUploading, setPaymentProofUploading] = useState(false);
   const [paymentErrors, setPaymentErrors] = useState({});
@@ -190,10 +199,20 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     staleTime: 30_000,
   });
 
+  const tourQuery = useAuthedQuery({
+    queryKey: queryKeys.tour(event?.id ?? "none"),
+    queryFn: () => getTour(event.id),
+    enabled: open && Boolean(event?.id) && event?.category?.slug === "department-tour",
+    // 404 simply means no tour details were added.
+    retry: false,
+  });
+  const needsTourConsent = Boolean(tourQuery.data?.consentRequired) || tourConsentDemanded;
+  const consentComplete = consent && (!needsTourConsent || tourConsent);
+
   useEffect(() => {
     if (!open || !event?.id) return;
     const draft = getRegistrationDraft(me?.id, event.id);
-    const maxStep = isPaid ? 3 : 2;
+    const maxStep = collectingPayment ? 3 : 2;
     setStep(Math.min(draft?.step ?? 0, maxStep));
     setValues(draft?.values ?? {});
     setFileNames(draft?.fileNames ?? {});
@@ -203,13 +222,16 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     setConsent(Boolean(draft?.consent ?? false));
     setPaymentMethod(draft?.paymentMethod ?? "BKASH");
     setPaymentInfo(draft?.paymentInfo ?? "");
+    setPaymentReference(draft?.paymentReference ?? "");
+    setTourConsent(false);
+    setTourConsentDemanded(false);
     setPaymentProof(draft?.paymentProof ?? { mediaId: "", name: "" });
     setPaymentErrors({});
     setPaymentProofUploading(false);
     setSubmittedRegistration(null);
     idempotencyRef.current = newIdempotencyKey();
     paymentIdempotencyRef.current = null;
-  }, [open, event?.id, me?.id, isPaid]);
+  }, [open, event?.id, me?.id, collectingPayment]);
 
   useEffect(() => {
     if (!open || submittedRegistration || !event?.id) return;
@@ -219,7 +241,10 @@ export function EventRegistrationDialog({ event, open, onClose }) {
       return Boolean(value);
     });
     const hasFileData = Object.keys(fileNames).length > 0;
-    const hasPaymentData = paymentInfo.trim().length > 0 || Boolean(paymentProof.mediaId);
+    const hasPaymentData =
+      paymentReference.trim().length > 0 ||
+      paymentInfo.trim().length > 0 ||
+      Boolean(paymentProof.mediaId);
     if (!hasFieldData && !hasFileData && !hasPaymentData) {
       clearRegistrationDraft(me?.id, event.id);
       return;
@@ -232,6 +257,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
       fileNames,
       consent,
       paymentInfo,
+      paymentReference,
       paymentMethod,
       paymentProof,
       updatedAt: Date.now(),
@@ -247,6 +273,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     fileNames,
     consent,
     paymentInfo,
+    paymentReference,
     paymentMethod,
     paymentProof,
   ]);
@@ -298,7 +325,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   const submit = useMutation({
     mutationFn: async (payload) => {
       const created = await createRegistration(event.id, payload, idempotencyRef.current);
-      if (!isPaid) {
+      if (!collectingPayment) {
         return { registration: created, paymentSubmitted: false, paymentError: null };
       }
       if (!paymentProof.mediaId && event.paymentConfig?.proofRequired) {
@@ -317,7 +344,9 @@ export function EventRegistrationDialog({ event, open, onClose }) {
           {
             method: paymentMethod,
             amount: Number(event.paymentConfig.feeAmount),
-            paymentInfo: paymentInfo.trim(),
+            reference: paymentReference.trim(),
+            // Verifiers read this text, so it starts with the transaction ID.
+            paymentInfo: `TrxID ${paymentReference.trim()}\n${paymentInfo.trim()}`.trim(),
             ...(paymentProof.mediaId ? { proofMediaId: paymentProof.mediaId } : {}),
           },
           paymentIdempotencyRef.current,
@@ -370,6 +399,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     },
     onError: (error) => {
       const apiError = toApiError(error);
+      if (apiError.code === "consent_required") setTourConsentDemanded(true);
       const mapped = {};
       for (const item of apiError.errors ?? []) {
         if (item?.formFieldId) {
@@ -419,7 +449,9 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   const paymentValidationErrors = () => {
     const nextErrors = {};
     if (!paymentMethod) nextErrors.method = "Choose a payment method.";
-    if (!paymentInfo.trim()) nextErrors.info = "Enter your payment information.";
+    if (paymentReference.replace(/[^A-Za-z0-9]/g, "").length < 4) {
+      nextErrors.reference = "Enter the transaction ID (TrxID) of your payment.";
+    }
     if (event?.paymentConfig?.proofRequired && !paymentProof.mediaId) {
       nextErrors.proof = "Upload the payment proof.";
     }
@@ -434,8 +466,8 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   };
 
   const confirmRegistration = () => {
-    if (!event || !consent || submit.isPending) return;
-    if (isPaid) {
+    if (!event || !consentComplete || submit.isPending || full) return;
+    if (collectingPayment) {
       const nextErrors = paymentValidationErrors();
       if (Object.keys(nextErrors).length > 0) {
         setPaymentErrors(nextErrors);
@@ -445,7 +477,10 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     }
     if (!idempotencyRef.current) idempotencyRef.current = newIdempotencyKey();
     setFormError(null);
-    submit.mutate(buildPayload(fields, values));
+    submit.mutate({
+      ...buildPayload(fields, values),
+      ...(tourConsent ? { consentAccepted: true } : {}),
+    });
   };
 
   const handleClose = () => {
@@ -453,9 +488,6 @@ export function EventRegistrationDialog({ event, open, onClose }) {
     onClose?.();
   };
 
-  const capacity = Number(event?.capacity) || 0;
-  const registered = Number(event?.registeredCount) || 0;
-  const full = capacity > 0 && registered >= capacity;
   const feeLabel = isPaid
     ? formatMoney(event.paymentConfig.feeAmount, {
         currency: event.paymentConfig.currency ?? "BDT",
@@ -477,10 +509,11 @@ export function EventRegistrationDialog({ event, open, onClose }) {
   const successStatus = submittedRegistration?.status;
   const successConfirmed = successStatus === "CONFIRMED";
   const successNeedsPayment =
-    isPaid &&
+    collectingPayment &&
     !["VERIFIED", "WAIVED"].includes(submittedRegistration?.paymentStatus ?? "");
   const paymentSubmitted =
-    isPaid && ["SUBMITTED", "UNDER_REVIEW", "VERIFIED"].includes(submittedRegistration?.paymentStatus ?? "");
+    collectingPayment &&
+    ["SUBMITTED", "UNDER_REVIEW", "VERIFIED"].includes(submittedRegistration?.paymentStatus ?? "");
 
   const dialogTitle = isSuccess
     ? successConfirmed
@@ -539,12 +572,12 @@ export function EventRegistrationDialog({ event, open, onClose }) {
             uploadingId !== null
           }
         >
-          {isPaid ? "Continue to payment" : "Continue to review"}
+          {collectingPayment ? "Continue to payment" : "Continue to review"}
           <Icon name="arrowr" size={14} />
         </Button>
       </>
     );
-  } else if (isPaid && step === 2) {
+  } else if (collectingPayment && step === 2) {
     footer = (
       <>
         <Button variant="secondary" onClick={() => goToStep(1)}>
@@ -562,7 +595,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
       <>
         <Button
           variant="secondary"
-          onClick={() => goToStep(isPaid ? 2 : 1)}
+          onClick={() => goToStep(collectingPayment ? 2 : 1)}
           disabled={submit.isPending}
         >
           <Icon name="back" size={14} />
@@ -571,10 +604,12 @@ export function EventRegistrationDialog({ event, open, onClose }) {
         <Button
           onClick={confirmRegistration}
           loading={submit.isPending}
-          disabled={!consent || full}
+          disabled={!consentComplete || full}
         >
           <Icon name="check" size={15} />
-          {isPaid ? "Confirm & submit payment" : "Confirm registration"}
+          {collectingPayment
+            ? "Confirm & submit payment"
+            : "Confirm registration"}
         </Button>
       </>
     );
@@ -620,12 +655,12 @@ export function EventRegistrationDialog({ event, open, onClose }) {
               {successConfirmed
                 ? "Your registration is confirmed and your ticket is ready."
                 : successStatus === "PENDING"
-                  ? "A staff member will review your registration. You will be notified when it changes."
-                  : successNeedsPayment
-                    ? paymentSubmitted
-                      ? "Your payment was submitted for verification. Registration will be completed after payment is verified."
-                      : "Registration will be completed after your payment is verified."
-                    : "Keep your registration reference for follow-up with the organizer."}
+                    ? "A staff member will review your registration. You will be notified when it changes."
+                    : successNeedsPayment
+                      ? paymentSubmitted
+                        ? "Your payment was submitted for verification. Registration will be completed after payment is verified."
+                        : "Registration will be completed after your payment is verified."
+                      : "Keep your registration reference for follow-up with the organizer."}
             </p>
           </div>
 
@@ -698,7 +733,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
                   <span>A staff member reviews every registration before it is confirmed.</span>
                 </div>
               ) : null}
-              {isPaid ? (
+              {collectingPayment ? (
                 <div className="banner info">
                   <Icon name="wallet" size={15} />
                   <span>
@@ -735,12 +770,12 @@ export function EventRegistrationDialog({ event, open, onClose }) {
 
               <div className="panel col g4">
                 <div className="row between g8 wrap">
-                  <div className="t-sm strong">Student information</div>
+                  <div className="t-sm strong">Your information</div>
                   <Badge tone="neutral" dot={false}>
                     From your account
                   </Badge>
                 </div>
-                <InfoRow label="Student name">{me?.fullName ?? "—"}</InfoRow>
+                <InfoRow label="Name">{me?.fullName ?? "—"}</InfoRow>
                 <InfoRow label="Student ID" mono>
                   {me?.studentId ?? "—"}
                 </InfoRow>
@@ -951,7 +986,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
             </div>
           ) : null}
 
-          {isPaid && step === 2 ? (
+          {collectingPayment && step === 2 ? (
             <div className="col g12 reg-scroll">
               <div className="banner info">
                 <Icon name="clock" size={15} />
@@ -1006,18 +1041,37 @@ export function EventRegistrationDialog({ event, open, onClose }) {
               </Field>
 
               <Field
-                label="Payment information"
+                label="Transaction ID (TrxID)"
+                htmlFor="registration-payment-reference"
+                error={paymentErrors.reference}
+                required
+                hint="Copy it from your payment message. Each payment can be used only once."
+              >
+                <Input
+                  id="registration-payment-reference"
+                  value={paymentReference}
+                  invalid={Boolean(paymentErrors.reference)}
+                  placeholder="e.g. 8N7A2BXYZ"
+                  maxLength={64}
+                  onChange={(changeEvent) => {
+                    setPaymentReference(changeEvent.target.value);
+                    setPaymentErrors((current) => ({ ...current, reference: undefined }));
+                  }}
+                />
+              </Field>
+
+              <Field
+                label="Payment note"
                 htmlFor="registration-payment-info"
                 error={paymentErrors.info}
-                required
-                hint="Follow the instructions above and include the details requested, such as sender number, TrxID and payment time."
+                hint="Optional. Any other details the instructions ask for, such as sender number and payment time."
               >
                 <Textarea
                   id="registration-payment-info"
                   rows={4}
                   value={paymentInfo}
                   invalid={Boolean(paymentErrors.info)}
-                  placeholder="e.g. Sent via bKash from 017XXXXXXXX, TrxID 8N7A2BXYZ"
+                  placeholder="e.g. Sent via bKash from 017XXXXXXXX"
                   onChange={(changeEvent) => {
                     setPaymentInfo(changeEvent.target.value);
                     setPaymentErrors((current) => ({ ...current, info: undefined }));
@@ -1084,8 +1138,8 @@ export function EventRegistrationDialog({ event, open, onClose }) {
               </div>
 
               <div className="panel col g4">
-                <div className="t-sm strong">Student information</div>
-                <InfoRow label="Student name">{me?.fullName ?? "—"}</InfoRow>
+                <div className="t-sm strong">Your information</div>
+                <InfoRow label="Name">{me?.fullName ?? "—"}</InfoRow>
                 <InfoRow label="Student ID" mono>
                   {me?.studentId ?? "—"}
                 </InfoRow>
@@ -1113,14 +1167,17 @@ export function EventRegistrationDialog({ event, open, onClose }) {
                 )}
               </div>
 
-              {isPaid ? (
+              {collectingPayment ? (
                 <div className="panel col g4">
                   <div className="t-sm strong">Payment information</div>
                   <InfoRow label="Method">
                     {PAYMENT_METHOD_OPTIONS.find((option) => option.value === paymentMethod)
                       ?.label ?? paymentMethod}
                   </InfoRow>
-                  <InfoRow label="Details">{paymentInfo}</InfoRow>
+                  <InfoRow label="Transaction ID" mono>
+                    {paymentReference}
+                  </InfoRow>
+                  {paymentInfo.trim() ? <InfoRow label="Note">{paymentInfo}</InfoRow> : null}
                   {paymentProof.name ? (
                     <InfoRow label="Proof">{paymentProof.name}</InfoRow>
                   ) : null}
@@ -1144,7 +1201,7 @@ export function EventRegistrationDialog({ event, open, onClose }) {
                     <span>This registration is approved automatically.</span>
                   </div>
                 )}
-                {isPaid ? (
+                {collectingPayment ? (
                   <div className="ln">
                     <Icon name="wallet" size={14} />
                     <span>
@@ -1171,6 +1228,14 @@ export function EventRegistrationDialog({ event, open, onClose }) {
                   checked={consent}
                   onChange={(changeEvent) => setConsent(changeEvent.target.checked)}
                 />
+                {needsTourConsent ? (
+                  <Checkbox
+                    id="registration-tour-consent"
+                    label="I agree to take part in this tour and to follow the instructions of the tour supervisor."
+                    checked={tourConsent}
+                    onChange={(changeEvent) => setTourConsent(changeEvent.target.checked)}
+                  />
+                ) : null}
               </div>
             </div>
           ) : null}

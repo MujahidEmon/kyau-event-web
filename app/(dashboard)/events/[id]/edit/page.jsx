@@ -11,12 +11,13 @@ import { queryKeys } from "@/lib/query-keys";
 import { getEvent } from "@/lib/api/events";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { usePermissions } from "@/lib/auth-context";
+import { isSuperAdminCapability } from "@/lib/roles";
 import { EVENT_EDITABLE_STATUSES } from "@/lib/event-actions";
 
 export default function EditEventPage() {
   const params = useParams();
   const eventId = params?.id;
-  const { canForEvent } = usePermissions();
+  const { can, canForEvent } = usePermissions();
 
   const { data: event, isPending, error, refetch } = useAuthedQuery({
     queryKey: queryKeys.event(eventId),
@@ -41,7 +42,13 @@ export default function EditEventPage() {
   if (!canForEvent("event:update", event.id, event.departmentId)) {
     return (
       <div className="card">
-        <AccessDenied description="Editing events requires the event:update permission." />
+        <AccessDenied
+          description={
+            isSuperAdminCapability(can)
+              ? "A Super Admin can approve or reject this event. Only its own team can edit it."
+              : "Editing events requires the event:update permission."
+          }
+        />
       </div>
     );
   }

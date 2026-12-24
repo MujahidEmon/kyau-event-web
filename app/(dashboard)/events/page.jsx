@@ -1,11 +1,11 @@
 "use client";
 
-import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/ui/badge";
-import { Button, IconButton } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DataTable } from "@/components/ui/data-table";
 import { CapacityMeter } from "@/components/ui/capacity-meter";
@@ -14,12 +14,10 @@ import { PermissionGate } from "@/components/ui/permission-gate";
 import { SearchInput, Segmented, Toolbar } from "@/components/ui/segmented";
 import { Select } from "@/components/ui/select";
 import { EmptyState, ErrorState } from "@/components/ui/state";
-import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { listManagedEvents, publishEvent } from "@/lib/api/events";
+import { listManagedEvents } from "@/lib/api/events";
 import { usePermissions } from "@/lib/auth-context";
-import { describeError, toApiError } from "@/lib/errors";
 import { formatDate, formatEnum } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
 
@@ -52,8 +50,6 @@ export default function EventsPage() {
 
 function EventsContent() {
   const { can, canForEvent } = usePermissions();
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search);
@@ -66,29 +62,6 @@ function EventsContent() {
     queryFn: () => listManagedEvents(filters),
     placeholderData: keepPreviousData,
     refetchInterval: 30_000,
-  });
-
-  const publish = useMutation({
-    mutationFn: (id) => publishEvent(id),
-    onSuccess: () => {
-      toast.ok("Event published");
-      queryClient.invalidateQueries({ queryKey: ["events"] });
-      queryClient.invalidateQueries({ queryKey: ["venues"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-    onError: (mutationError) => {
-      const apiError = toApiError(mutationError);
-      // The row can be stale (e.g. another admin/session already changed the
-      // status). Refresh immediately instead of leaving a dead Publish button.
-      queryClient.invalidateQueries({ queryKey: ["events"] });
-      queryClient.invalidateQueries({ queryKey: ["venues"] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-      if (apiError.code === "invalid_transition") {
-        toast.warn("Event status changed", "The list was refreshed with the latest state.");
-        return;
-      }
-      toast.error("Could not publish", describeError(mutationError));
-    },
   });
 
   const columns = [
@@ -153,16 +126,6 @@ function EventsContent() {
       className: "act",
       render: (row) => (
         <div className="rowact">
-          {canForEvent("event:publish", row.id, row.departmentId) && row.status === "APPROVED" ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={publish.isPending && publish.variables === row.id}
-              onClick={() => publish.mutate(row.id)}
-            >
-              Publish
-            </Button>
-          ) : null}
           <Link className="btn secondary s" href={`/events/${row.id}`}>
             Open
           </Link>

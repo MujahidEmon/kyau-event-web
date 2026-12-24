@@ -22,10 +22,11 @@ import {
   listManagedEvents,
   rejectEvent,
 } from "@/lib/api/events";
-import { usePermissions } from "@/lib/auth-context";
+import { useAuth, usePermissions } from "@/lib/auth-context";
 import { describeError, toApiError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
+import { isDepartmentHodAccount } from "@/lib/roles";
 
 export default function ApprovalsPage() {
   return (
@@ -40,11 +41,14 @@ export default function ApprovalsPage() {
 }
 
 function ApprovalsContent() {
+  const { me } = useAuth();
   const { can, canForEvent } = usePermissions();
   const toast = useToast();
   const queryClient = useQueryClient();
   const canFinal = can("event:approve");
-  const canHod = can("event:hod_approve");
+  // The HOD stage is department-scoped. Super Admin wildcard access must not
+  // bypass it; a Super Admin may act only when also holding DEPT_ADMIN.
+  const canHod = can("event:hod_approve") && isDepartmentHodAccount(me);
 
   const [action, setAction] = useState(null);
   const [note, setNote] = useState("");
@@ -85,7 +89,7 @@ function ApprovalsContent() {
     },
     onSuccess: (_result, variables) => {
       const labels = {
-        approve: "Event approved",
+        approve: "Event approved and published",
         reject: "Event rejected",
         hod_approve: "HOD approval recorded",
         hod_reject: "HOD rejection recorded",
@@ -126,7 +130,7 @@ function ApprovalsContent() {
     <>
       <PageHeader
         title="Approvals"
-        description="Events waiting on HOD or Super Admin review. A managed venue is booked automatically when an event is approved."
+        description="Events waiting on HOD or Super Admin review. Super Admin approval publishes the event immediately and books any managed venue automatically."
       />
 
       {canHod ? (
@@ -151,9 +155,10 @@ function ApprovalsContent() {
 
       {canFinal ? (
         <ApprovalSection
-          title="Awaiting final approval"
-          subtitle="HOD-approved, admin-submitted and legacy submissions"
+          title="Awaiting final approval & publish"
+          subtitle="Approving publishes immediately"
           icon="approve"
+          approveLabel="Approve & publish"
           pending={finalQueue.isPending || legacyQueue.isPending}
           error={finalQueue.error || legacyQueue.error}
           onRetry={() => {
@@ -181,13 +186,15 @@ function ApprovalsContent() {
             : action?.type === "hod_reject"
               ? "HOD reject"
               : action?.type === "approve"
-                ? "Approve event"
+                ? "Approve & publish event"
                 : "Reject event"
         }
         description={
           isReject
             ? "A reason is required and recorded in history."
-            : "Confirm your decision. If the event has a managed venue it is booked automatically."
+            : action?.type === "approve"
+              ? "Approving publishes the event immediately and makes it visible to participants. Any managed venue is booked automatically."
+              : "Confirm your decision."
         }
         footer={
           <>
@@ -243,6 +250,7 @@ function ApprovalSection({
   events,
   onApprove,
   onReject,
+  approveLabel = "Approve",
 }) {
   return (
     <Card className="mt16">
@@ -284,7 +292,7 @@ function ApprovalSection({
                 </Link>
                 <Button size="sm" variant="secondary" onClick={() => onApprove(event)}>
                   <Icon name="approve" size={13} />
-                  Approve
+                  {approveLabel}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => onReject(event)}>
                   <Icon name="reject" size={13} />

@@ -85,7 +85,7 @@ function EventFeedbackContent() {
     <>
       <PageHeader
         title="Feedback"
-        description="Aggregate-only summaries. Text answers are counted, never shown verbatim."
+        description="Results are anonymous: ratings, choices and comments are shown without names."
       />
       {eventId ? <EventTabs eventId={eventId} /> : null}
 
@@ -95,7 +95,7 @@ function EventFeedbackContent() {
             <div>
               <div className="t-card">Feedback form</div>
               <div className="sub">
-                Locked once submissions exist (<span className="mono">409</span>).
+                Once someone has answered, you can only turn the form on or off.
               </div>
             </div>
           </div>
@@ -122,7 +122,7 @@ function EventFeedbackContent() {
           <div className="card-h">
             <div>
               <div className="t-card">Summary</div>
-              <div className="sub">Aggregates only; no participant identities.</div>
+              <div className="sub">Anonymous; no participant names.</div>
             </div>
           </div>
           {!canReadSummary ? (
@@ -160,6 +160,11 @@ function EventFeedbackContent() {
                       <span className="v">{question.average}</span>
                     </div>
                   ) : null}
+                  {(question.comments ?? []).map((comment, index) => (
+                    <p className="t-sm" style={{ margin: 0, whiteSpace: "pre-wrap" }} key={index}>
+                      “{comment}”
+                    </p>
+                  ))}
                   {question.distribution ? (
                     <div className="row g6 wrap">
                       {Object.entries(question.distribution).map(([rating, count]) => (

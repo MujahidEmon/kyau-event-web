@@ -22,6 +22,7 @@ import { SkeletonDetail, SkeletonText } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useToast } from "@/components/ui/toast";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
+import { bulkIssueCertificates } from "@/lib/api/certificates";
 import {
   approveEvent,
   archiveEvent,
@@ -40,8 +41,8 @@ import {
   listAssignments,
   listSessions,
   listSpeakers,
-  publishEvent,
   rejectEvent,
+  publishEvent,
   submitEvent,
   updateSession,
   updateSpeaker,
@@ -62,14 +63,14 @@ import {
   toDateTimeInput,
 } from "@/lib/format";
 import { queryKeys } from "@/lib/query-keys";
-import { ASSIGNMENT_TYPE_OPTIONS, assignmentTypeLabel } from "@/lib/roles";
+import { ASSIGNMENT_TYPE_OPTIONS, assignmentTypeLabel, isDepartmentHodAccount } from "@/lib/roles";
 
 function actionLabel(type) {
   return {
     submit: "Submitted for approval",
     hod_approve: "HOD approved",
     hod_reject: "Rejected by HOD",
-    approve: "Event approved",
+    approve: "Event approved and published",
     reject: "Event rejected",
     publish: "Event published",
     cancel: "Event cancelled",
@@ -114,6 +115,7 @@ function EventDetailContent() {
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [visibilityDraft, setVisibilityDraft] = useState("PRIVATE");
   const [visibilityError, setVisibilityError] = useState(null);
+  const [sendCertOpen, setSendCertOpen] = useState(false);
 
   const saveVisibility = useMutation({
     mutationFn: () => updateEvent(eventId, { visibility: visibilityDraft }),
@@ -177,7 +179,11 @@ function EventDetailContent() {
   const assignmentsQuery = useAuthedQuery({
     queryKey: queryKeys.assignments(eventId),
     queryFn: () => listAssignments(eventId),
-    enabled: Boolean(eventId) && Boolean(event) && canForEvent("event:assign_staff", event.id, event.departmentId),
+    enabled:
+      Boolean(eventId) &&
+      Boolean(event) &&
+      (canForEvent("event:assign_staff", event.id, event.departmentId) ||
+        canForEvent("volunteer:manage", event.id, event.departmentId)),
   });
 
   const lifecycle = useMutation({
@@ -205,8 +211,12 @@ function EventDetailContent() {
           throw new Error(`Unknown action ${type}`);
       }
     },
-    onSuccess: (_result, variables) => {
-      toast.ok(actionLabel(variables.type));
+    onSuccess: (result, variables) => {
+      const message =
+        variables.type === "submit" && result?.status === "PUBLISHED"
+          ? "Event submitted and published"
+          : actionLabel(variables.type);
+      toast.ok(message);
       setAction(null);
       setReason("");
       setNote("");
@@ -221,6 +231,23 @@ function EventDetailContent() {
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       toast.error("Action failed", describeError(mutationError));
     },
+  });
+
+  const sendCertificates = useMutation({
+    mutationFn: () => bulkIssueCertificates(eventId),
+    onSuccess: (result) => {
+      const issued = Number(result?.issued ?? 0);
+      toast.ok(
+        issued > 0
+          ? `Sent ${issued} certificate${issued === 1 ? "" : "s"} to attendees`
+          : "All attendees already have their certificates",
+      );
+      setSendCertOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["certificates", eventId] });
+      queryClient.invalidateQueries({ queryKey: ["event", eventId, "certificate-eligible"] });
+    },
+    onError: (mutationError) =>
+      toast.error("Could not send certificates", describeError(mutationError)),
   });
 
   const addSession = useMutation({
@@ -297,8 +324,22 @@ function EventDetailContent() {
     );
   }
 
-  const canEvent = (key) => canForEvent(key, event.id, event.departmentId);
+  const canEvent = (key) => {
+    if (
+      (key === "event:hod_approve" || key === "event:hod_reject") &&
+      !isDepartmentHodAccount(me)
+    ) {
+      return false;
+    }
+    return canForEvent(key, event.id, event.departmentId);
+  };
   const actions = eventActions(event, canEvent, undefined, me?.id);
+  const canSendCertificates =
+    Boolean(me?.id) &&
+    event.createdById === me.id &&
+    event.status === "COMPLETED" &&
+    Boolean(event.certificateConfig?.enabled) &&
+    canEvent("certificate:issue");
   const isTourEvent =
     event.category?.slug === "department-tour" || event.category?.name === "Department Tour";
 
@@ -325,6 +366,12 @@ function EventDetailContent() {
         }
         actions={
           <>
+            {canSendCertificates ? (
+              <Button onClick={() => setSendCertOpen(true)}>
+                <Icon name="certificate" size={15} />
+                Send certificate
+              </Button>
+            ) : null}
             {actions.edit ? (
               <Button
                 variant="secondary"
@@ -381,7 +428,7 @@ function EventDetailContent() {
             {actions.approve ? (
               <Button onClick={() => setAction({ type: "approve" })}>
                 <Icon name="approve" size={15} />
-                Approve
+                Approve & publish
               </Button>
             ) : null}
             {actions.reject ? (
@@ -392,7 +439,7 @@ function EventDetailContent() {
             ) : null}
             {actions.publish ? (
               <Button onClick={() => setAction({ type: "publish" })}>
-                <Icon name="play" size={15} />
+                <Icon name="send" size={15} />
                 Publish
               </Button>
             ) : null}
@@ -419,15 +466,11 @@ function EventDetailContent() {
       />
 
       {event.status === "APPROVED" ? (
-        <div className={`banner ${event.visibility === "PUBLIC" ? "info" : "warn"}`} style={{ marginBottom: 12 }}>
-          <Icon name={event.visibility === "PUBLIC" ? "info" : "alert"} size={15} />
+        <div className="banner info" style={{ marginBottom: 12 }}>
+          <Icon name="info" size={15} />
           <span>
-            This event is approved but not published yet.
-            {event.visibility === "PUBLIC"
-              ? actions.publish
-                ? " Publish it to make it live and visible to participants."
-                : " An HOD, Admin or Super Admin must publish it to make it live and visible to participants."
-              : " Its visibility is Private, so it is not visible to participants. Change visibility to Public, then publish it (editing visibility re-opens approval)."}
+            This event is in the legacy approved state and is not published yet. Super Admin
+            approval now publishes events directly.
           </span>
         </div>
       ) : null}
@@ -437,7 +480,7 @@ function EventDetailContent() {
           <span>
             This event is published as Private, so it is not visible to participants. Change its
             visibility to Public to expose it to participants (critical edits may re-open
-            approval and require publishing again).
+            approval, and re-approval publishes it again).
           </span>
         </div>
       ) : null}
@@ -514,7 +557,7 @@ function EventDetailContent() {
             </div>
           </Card>
 
-          <AnnouncementsCard eventId={event.id} />
+          <AnnouncementsCard eventId={event.id} departmentId={event.departmentId} />
 
           <SessionsCard
             query={sessionsQuery}
@@ -616,14 +659,17 @@ function EventDetailContent() {
         </div>
       </div>
 
-      {canEvent("event:assign_staff") ? (
+      {canEvent("event:assign_staff") || canEvent("volunteer:manage") ? (
         <Card className="mt16">
           <div className="card-h">
             <div>
-              <div className="t-card">Staff assignments</div>
+              <div className="t-card">
+                {canEvent("event:assign_staff") ? "Staff assignments" : "Volunteer team"}
+              </div>
               <div className="sub">
-                Assign event roles to faculty and students across departments. Search by name,
-                student ID, employee ID, email or contact no.
+                {canEvent("event:assign_staff")
+                  ? "Assign event roles to faculty and students across departments. Search by name, student ID, employee ID, email or contact no."
+                  : "Volunteer coordinators can add and remove volunteers for this event."}
               </div>
             </div>
             {assignmentsQuery.data?.length ? (
@@ -743,22 +789,26 @@ function EventDetailContent() {
             <div className="row between wrap g10" style={{ alignItems: "flex-end" }}>
               <div style={{ flex: "1 1 260px" }}>
                 <Field label="Event role" htmlFor="assignment-type">
-                  <Select
-                    id="assignment-type"
-                    value={assignmentDraft.assignmentType}
-                    onChange={(changeEvent) =>
-                      setAssignmentDraft((current) => ({
-                        ...current,
-                        assignmentType: changeEvent.target.value,
-                      }))
-                    }
-                  >
-                    {ASSIGNMENT_TYPE_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </Select>
+                  {canEvent("event:assign_staff") ? (
+                    <Select
+                      id="assignment-type"
+                      value={assignmentDraft.assignmentType}
+                      onChange={(changeEvent) =>
+                        setAssignmentDraft((current) => ({
+                          ...current,
+                          assignmentType: changeEvent.target.value,
+                        }))
+                      }
+                    >
+                      {ASSIGNMENT_TYPE_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <Input id="assignment-type" value="Volunteer" readOnly disabled />
+                  )}
                 </Field>
               </div>
               <Button
@@ -768,12 +818,14 @@ function EventDetailContent() {
                 onClick={() =>
                   addAssignment.mutate({
                     user: selectedAssignee,
-                    assignmentType: assignmentDraft.assignmentType,
+                    assignmentType: canEvent("event:assign_staff")
+                      ? assignmentDraft.assignmentType
+                      : "VOLUNTEER",
                   })
                 }
               >
                 <Icon name="plus" size={15} />
-                Assign role
+                {canEvent("event:assign_staff") ? "Assign role" : "Add volunteer"}
               </Button>
             </div>
             <p className="t-cap muted" style={{ margin: 0 }}>
@@ -782,6 +834,17 @@ function EventDetailContent() {
           </div>
         </Card>
       ) : null}
+
+      <ConfirmDialog
+        open={sendCertOpen}
+        onClose={() => setSendCertOpen(false)}
+        title="Send certificate"
+        description={`Email a PDF certificate to every attendee who was present at "${event.title}"?`}
+        confirmLabel="Send certificate"
+        tone="primary"
+        loading={sendCertificates.isPending}
+        onConfirm={() => sendCertificates.mutate()}
+      />
 
       <ConfirmDialog
         open={Boolean(action) && !needsInput}
@@ -797,8 +860,18 @@ function EventDetailContent() {
       <Dialog
         open={Boolean(action) && needsInput}
         onClose={() => setAction(null)}
-        title={action ? actionLabel(action.type) : ""}
-        description="The reason is recorded in the status history."
+        title={
+          action?.type === "approve"
+            ? "Approve & publish event"
+            : action
+              ? actionLabel(action.type)
+              : ""
+        }
+        description={
+          action?.type === "approve"
+            ? "Approving publishes the event immediately and makes it visible to participants. The note is recorded in status history."
+            : "The reason is recorded in the status history."
+        }
         footer={
           <>
             <Button variant="secondary" onClick={() => setAction(null)} disabled={lifecycle.isPending}>
@@ -840,7 +913,7 @@ function EventDetailContent() {
         open={visibilityOpen}
         onClose={() => setVisibilityOpen(false)}
         title="Event visibility"
-        description="Public events are visible to participants after approval and publishing. Private events are staff-only."
+        description="Public events are visible to participants once approved (approval publishes automatically). Private events are staff-only."
         footer={
           <>
             <Button
@@ -880,8 +953,8 @@ function EventDetailContent() {
           <div className="banner warn" style={{ marginTop: 12 }}>
             <Icon name="alert" size={15} />
             <span>
-              Changing visibility on an approved or published event re-opens approval. After it is
-              approved again, publish it to make it live.
+              Changing visibility on an approved or published event re-opens approval. Once it is
+              approved again, it is published automatically.
             </span>
           </div>
         ) : null}

@@ -60,7 +60,10 @@ export default function RegistrationDetailPage() {
   const isOwner = Boolean(registration && me?.id && registration.userId === me.id);
   const paymentStatus = registration?.paymentStatus;
   const canSubmitPayment =
-    isOwner && ["UNPAID", "RESUBMISSION_REQUIRED"].includes(paymentStatus);
+    isOwner &&
+    Boolean(registration) &&
+    ["PENDING", "APPROVED", "CONFIRMED"].includes(registration.status) &&
+    ["UNPAID", "RESUBMISSION_REQUIRED"].includes(paymentStatus);
 
   const historyQuery = useAuthedQuery({
     queryKey: queryKeys.registrationHistory(id),
@@ -208,9 +211,12 @@ export default function RegistrationDetailPage() {
     canForEvent(key, registration.eventId, registration.event?.departmentId);
   const canSeeAnswers = isOwner || canReg("registration:read_participant_data");
   const canApproveRegistration =
-    canReg("registration:approve") && registration.status === "PENDING";
+    canReg("registration:approve") && ["PENDING", "WAITLISTED"].includes(registration.status);
   const canRejectRegistration =
-    canReg("registration:reject") && registration.status === "PENDING";
+    canReg("registration:reject") &&
+    ["PENDING", "APPROVED", "WAITLISTED"].includes(registration.status) &&
+    // Verified payments are not refunded, so the server keeps those seats.
+    paymentStatus !== "VERIFIED";
   const activeTicket = (registration.tickets ?? []).find((ticket) => ticket.status === "ACTIVE");
   const canReissueTicket = canReg("event:update");
   const canSendTicketEmail =
@@ -426,8 +432,9 @@ export default function RegistrationDetailPage() {
               </div>
               <div className="col g8">
                 <p className="t-cap muted">
-                  The participant opens their own rotating QR in the mobile app. Staff with event
-                  access can reissue or email a ticket; check-in uses the event attendance screen.
+                  The participant sees the same fixed QR code in the mobile app and the ticket
+                  email. Staff with event access can reissue or email a ticket; check-in uses
+                  the event attendance screen.
                 </p>
                 {activeTicket ? (
                   <div className="kv">

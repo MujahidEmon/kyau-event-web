@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useAuthedQuery } from "@/hooks/use-authed-query";
 import { listCategories } from "@/lib/api/categories";
-import { listPublicEvents } from "@/lib/api/events";
+import { listManagedEvents, listPublicEvents } from "@/lib/api/events";
 import { listMyRegistrations } from "@/lib/api/registrations";
 import { listMyAssignments } from "@/lib/api/users";
 import { useAuth, usePermissions } from "@/lib/auth-context";
@@ -24,7 +24,11 @@ import {
   getRegistrationDrafts,
   REGISTRATION_DRAFTS_EVENT,
 } from "@/lib/registration-drafts";
-import { assignmentLinks, assignmentTypeLabel } from "@/lib/roles";
+import {
+  assignmentLinks,
+  assignmentTypeLabel,
+  isFacultyParticipantAccount,
+} from "@/lib/roles";
 import { StudentEventCard } from "./student-event-card";
 
 const ACTIVE_REGISTRATION_STATUSES = ["PENDING", "APPROVED", "CONFIRMED", "WAITLISTED"];
@@ -40,6 +44,7 @@ export function StudentDashboard() {
   const { me } = useAuth();
   const { can } = usePermissions();
   const canRegisterSelf = can("registration:create_self");
+  const facultyParticipant = isFacultyParticipantAccount(me);
   const firstName = me?.fullName?.split(" ")[0] ?? "";
 
   const [rangeAnchor] = useState(() => new Date().toISOString());
@@ -83,6 +88,14 @@ export function StudentDashboard() {
     queryFn: listMyAssignments,
     refetchInterval: 60_000,
   });
+  const canListManaged =
+    can("event:read_dept") || can("event:read_any") || can("event:create");
+  const managedEventsQuery = useAuthedQuery({
+    queryKey: queryKeys.events("participant-managed", { limit: 100 }),
+    queryFn: () => listManagedEvents({ limit: 100, sort: "-createdAt" }),
+    enabled: canListManaged,
+    staleTime: 60_000,
+  });
 
   const events = eventsQuery.data?.items ?? [];
   const categories = categoriesQuery.data?.items ?? [];
@@ -90,10 +103,24 @@ export function StudentDashboard() {
   const roles = assignmentsQuery.data ?? [];
   const organizerEventIds = new Set(
     roles
-      .filter((assignment) => ["ORGANIZER", "EVENT_ORGANIZER"].includes(assignment.assignmentType))
+      .filter(
+        (assignment) =>
+          ["ORGANIZER", "EVENT_ORGANIZER"].includes(assignment.assignmentType) ||
+          (assignment.effectivePermissions ?? []).includes("event:update"),
+      )
       .map((assignment) => assignment.eventId ?? assignment.event?.id)
       .filter(Boolean),
   );
+  const ownedEventIds = new Set(
+    (managedEventsQuery.data?.items ?? [])
+      .filter((event) => me?.id && event.createdById === me.id)
+      .map((event) => event.id),
+  );
+  const canRegisterForEvent = (event) =>
+    canRegisterSelf &&
+    !organizerEventIds.has(event.id) &&
+    !ownedEventIds.has(event.id) &&
+    (!facultyParticipant || event.facultyRegistrationEnabled !== false);
 
   const activeRegistrations = registrations.filter((registration) =>
     ACTIVE_REGISTRATION_STATUSES.includes(registration.status),
@@ -107,10 +134,16 @@ export function StudentDashboard() {
 
   const draftItems = drafts
     .map((draft) => ({ draft, event: events.find((item) => item.id === draft.eventId) }))
-    .filter(({ draft, event }) => event && !registrationByEvent.has(event.id));
+    .filter(
+      ({ draft, event }) =>
+        event &&
+        !registrationByEvent.has(event.id) &&
+        canRegisterForEvent(event),
+    );
 
   const query = search.trim().toLowerCase();
   const visibleEvents = events.filter((event) => {
+    if (organizerEventIds.has(event.id) || ownedEventIds.has(event.id)) return false;
     if (categoryId && event.categoryId !== categoryId) return false;
     if (!query) return true;
     const haystack = [
@@ -128,8 +161,11 @@ export function StudentDashboard() {
     return haystack.includes(query);
   });
 
-  const openForRegistration = events.filter(
-    (event) => event.derivedState?.registrationOpen && !isFull(event),
+  const openForRegistration = visibleEvents.filter(
+    (event) =>
+      event.derivedState?.registrationOpen &&
+      !isFull(event) &&
+      canRegisterForEvent(event),
   ).length;
   const ongoingCount = events.filter((event) => event.derivedState?.ongoing).length;
   const closingSoonCount = events.filter((event) => {
@@ -143,6 +179,7 @@ export function StudentDashboard() {
     eventsQuery.refetch();
     registrationsQuery.refetch();
     assignmentsQuery.refetch();
+    if (managedEventsQuery.isEnabled) managedEventsQuery.refetch();
   };
 
   return (
@@ -409,7 +446,7 @@ export function StudentDashboard() {
               event={event}
               accent={index}
               registration={registrationByEvent.get(event.id)}
-              canRegisterSelf={canRegisterSelf && !organizerEventIds.has(event.id)}
+              canRegisterSelf={canRegisterForEvent(event)}
               onRegister={setSelectedEvent}
               now={now}
             />

@@ -71,6 +71,12 @@ export function FacultyDashboard() {
                 Create event
               </Link>
             ) : null}
+            {can("registration:create_self") ? (
+              <Link className="btn secondary" href="/discover">
+                <Icon name="events" size={15} />
+                Browse & register
+              </Link>
+            ) : null}
             <Link className="btn secondary" href="/events">
               <Icon name="events" size={15} />
               Manage events
@@ -244,9 +250,7 @@ export function FacultyDashboard() {
                       </span>
                       <span className="t-cap muted ell" style={{ display: "block" }}>
                         {event.status === "APPROVED"
-                          ? event.visibility === "PUBLIC"
-                            ? "approved — ready to publish"
-                            : "approved — private; set Public then publish"
+                          ? "approved (legacy, not published)"
                           : event.status.replaceAll("_", " ").toLowerCase()}
                       </span>
                     </span>
@@ -295,6 +299,22 @@ export function FacultyDashboard() {
                 </span>
                 <Icon name="chevr" size={14} />
               </Link>
+              {can("registration:create_self") ? (
+                <Link className="qrow" href="/discover">
+                  <span className="li-ic info">
+                    <Icon name="calendar" size={15} />
+                  </span>
+                  <span className="grow">
+                    <span className="t-sm strong" style={{ display: "block" }}>
+                      Browse & register
+                    </span>
+                    <span className="t-cap muted">
+                      Register for events that allow faculty participation
+                    </span>
+                  </span>
+                  <Icon name="chevr" size={14} />
+                </Link>
+              ) : null}
             </div>
           </Card>
         </div>
