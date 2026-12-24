@@ -1,31 +1,19 @@
 "use client";
 
-import { parseTestAccounts } from "@/lib/test-accounts";
-
-const IS_DEV = process.env.NODE_ENV !== "production";
-
-// Accounts for a live test site. They come from the environment, never from the
-// code, because the repository is public. Remove the setting and redeploy to
-// take the panel off the login page.
-const CONFIGURED = parseTestAccounts(process.env.NEXT_PUBLIC_TEST_ACCOUNTS);
-
-// Kept inside a compile-time branch so the production bundle does not contain
-// the seeded passwords. `npm run check:bundle` verifies this after a build.
-const LOCAL_ACCOUNTS = IS_DEV
-  ? [
-      { role: "Super Admin", login: "admin@kyau.edu.bd", password: "ChangeMe12345" },
-      { role: "Admin", login: "universityadmin@kyau.edu.bd", password: "DevPass12345" },
-      { role: "HOD", login: "hod@kyau.edu.bd", password: "DevPass12345" },
-      { role: "Faculty", login: "faculty@kyau.edu.bd", password: "DevPass12345" },
-      { role: "Student", login: "DEV-2021001", password: "DevPass12345" },
-    ]
-  : [];
-
-const ACCOUNTS = CONFIGURED.length ? CONFIGURED : LOCAL_ACCOUNTS;
+// TEMPORARY, for testing and the presentation: live accounts, visible to anyone
+// who opens the login page. Before the final release, delete this file and its
+// use in login-form.jsx, then change the password of every seeded account
+// (it stays in the git history).
+const PASSWORD = "2026@kyau-staff";
+const ACCOUNTS = [
+  { role: "Super Admin", login: "admin@kyau.edu.bd", password: PASSWORD },
+  { role: "Admin", login: "universityadmin@kyau.edu.bd", password: PASSWORD },
+  { role: "HOD", login: "shamrat.cse@kyau.edu.bd", password: PASSWORD },
+  { role: "Faculty", login: "ismail.cse@kyau.edu.bd", password: PASSWORD },
+  { role: "Student", login: "0622220105101033", password: PASSWORD },
+];
 
 export function DevCredentials({ onUse }) {
-  if (!ACCOUNTS.length) return null;
-
   return (
     <div className="dev-creds">
       <div className="row between" style={{ marginBottom: 6 }}>
