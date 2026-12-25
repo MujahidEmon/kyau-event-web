@@ -40,7 +40,7 @@ export function Sidebar({ onNavigate }) {
 
   return (
     <aside className="side" id="side">
-      <Link className="brand" href="/dashboard">
+      <Link className="brand" href="/dashboard" onClick={onNavigate}>
         <span className="crest">
           <Crest size={23} />
         </span>

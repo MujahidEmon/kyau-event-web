@@ -76,31 +76,6 @@ export const NAV_GROUPS = [
   },
 ];
 
-export const MOBILE_TABS = [
-  { label: "Home", href: "/dashboard", icon: "overview", match: "exact" },
-  {
-    label: "Events",
-    href: "/events",
-    icon: "events",
-    any: ["event:read_dept", "event:read_any", "event:read_assigned", "event:create"],
-  },
-  { label: "New", href: "/events/new", icon: "plus", any: ["event:create"], mid: true },
-  {
-    // Short on purpose: six tabs share a phone's width.
-    label: "Sign-ups",
-    fullLabel: "Registrations",
-    href: "/registrations",
-    icon: "registrations",
-    any: ["registration:read_dept", "registration:read_assigned"],
-  },
-  {
-    label: "Payments",
-    href: "/payments",
-    icon: "payments",
-    any: ["payment:read_assigned", "payment:configure"],
-  },
-];
-
 /** Always-visible account links in the sidebar footer (same registry as the rail). */
 export const FOOTER_NAV = [
   { label: "Profile", href: "/profile", icon: "user" },

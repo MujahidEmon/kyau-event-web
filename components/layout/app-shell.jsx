@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./sidebar";
-import { DrawerScrim, TabBar, Topbar } from "./topbar";
+import { DrawerScrim, Topbar } from "./topbar";
 
 export function AppShell({ children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -59,7 +59,7 @@ export function AppShell({ children }) {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <Topbar />
+      <Topbar onMenu={openDrawer} menuOpen={drawerOpen} />
       <div className="shell">
         <DrawerScrim onClose={closeDrawer} />
         <Sidebar onNavigate={closeDrawer} />
@@ -67,7 +67,6 @@ export function AppShell({ children }) {
           <div className="page">{children}</div>
         </main>
       </div>
-      <TabBar onMore={openDrawer} drawerOpen={drawerOpen} />
     </>
   );
 }

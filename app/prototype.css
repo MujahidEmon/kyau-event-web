@@ -324,7 +324,6 @@ svg.i{flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.75;st
 
 /* mobile-only chrome (kept out of the desktop flex flow) */
 .topbar{display:none}
-.tabbar{display:none}
 .drawer-scrim{display:none}
 
 /* ============================================================
@@ -930,12 +929,11 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
 /* touch: no sticky hover lifts, real press feedback */
 @media(hover:none){
   .card:hover,.stat:hover,.qrow:hover,.dt tbody tr:hover{background:inherit;transform:none}
-  .btn,.ib,.qrow,.mi,.pages button,.seg button,.tabs button,.tabbar button,.dt tbody tr.click,.stat,.role-btn{
+  .btn,.ib,.qrow,.mi,.pages button,.seg button,.tabs button,.dt tbody tr.click,.stat,.role-btn{
     transition:transform .25s var(--spring),background .2s,color .2s,opacity .2s;
   }
   .btn:active,.ib:active,.qrow:active,.pages button:active,.seg button:active,.tabs button:active,.role-btn:active{transform:scale(.97)}
   .dt tbody tr.click:active{transform:scale(.99)}
-  .tabbar button:not(.mid):active{transform:scale(.92)}
   /* invisible hit-area expansion for small text controls */
   .link,.check,.btn.ghost.s{position:relative}
   .link::after{content:"";position:absolute;inset:-12px -8px}
@@ -957,7 +955,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
    Tiers follow the MetroAds reference:
      >1180  full sidebar
      1100–821  icon rail (labels fold away, counters become dots)
-     ≤820   phone shell: sticky glass top bar + floating pill tabbar
+     ≤820   phone shell: sticky glass top bar with a menu button + drawer
      ≤720   tables become cards, modals become bottom sheets
    ============================================================ */
 @media(max-width:1180px){
@@ -1005,7 +1003,7 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
   input,select,textarea{font-size:16px!important}
   .shell{display:block;padding:0 14px;gap:0}
   .side{display:none!important}
-  .main{max-width:none;padding:0 0 calc(112px + env(safe-area-inset-bottom))}
+  .main{max-width:none;padding:0 0 calc(32px + env(safe-area-inset-bottom))}
 
   /* sticky glass top bar */
   .topbar{
@@ -1029,53 +1027,6 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
     transition:opacity .25s,transform .3s;padding-left:6px;
   }
   body.scrolled .topbar .tb-title{opacity:1;transform:none}
-
-  /* floating glass pill tabbar — centred, width-capped, exactly like the reference */
-  .tabbar{
-    display:flex;position:fixed;left:50%;z-index:160;
-    bottom:calc(env(safe-area-inset-bottom) + 10px);
-    transform:translateX(-50%);
-    width:min(400px,calc(100vw - 24px));
-    transition:transform .5s var(--out),opacity .3s;
-  }
-  body.chrome-hide .tabbar{transform:translate(-50%,calc(100% + 30px))}
-  body.drawer .tabbar{transform:translate(-50%,calc(100% + 30px));pointer-events:none;opacity:0}
-  .tabbar .tb-in{
-    position:relative;flex:1;display:flex;align-items:center;justify-content:space-between;
-    padding:4px;border-radius:var(--r-pill);
-    background:var(--glass-2);
-    -webkit-backdrop-filter:blur(24px) saturate(1.8);
-    backdrop-filter:blur(24px) saturate(1.8);
-    box-shadow:var(--sh-glass-lg);
-  }
-  .tabbar .lens{
-    position:absolute;top:4px;left:0;height:52px;border-radius:var(--r-pill);
-    background:var(--glass-strong);
-    box-shadow:0 2px 8px rgba(13,26,18,.10),inset 0 0 0 .5px var(--brand-line);
-    transition:transform .55s cubic-bezier(.34,1.3,.64,1),width .4s;z-index:0;
-  }
-  [data-theme=dark] .tabbar .lens{background:rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
-  .tabbar button{
-    position:relative;z-index:1;flex:1 1 0;min-width:0;
-    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
-    height:52px;border-radius:var(--r-pill);color:var(--ink-3);
-    font-size:10.5px;font-weight:600;letter-spacing:.01em;
-  }
-  .tabbar button>span:not(.tb-pc){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 2px}
-  .tabbar button .i{transition:transform .35s var(--spring)}
-  .tabbar button.on{color:var(--brand-ink)}
-  .tabbar button.on .i{transform:translateY(-1px) scale(1.06)}
-  [data-theme=dark] .tabbar button.on{color:var(--brand)}
-  .tabbar .mid{flex:0 0 auto;width:60px}
-  .tabbar .mid span.tb-pc{
-    width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;
-    background:radial-gradient(120% 120% at 30% 20%,#2FA865 0%,var(--brand-ink) 58%,#062B16 100%);
-    box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 6px 16px -4px rgba(8,63,32,.55);
-    transition:transform .3s var(--spring);
-  }
-  [data-theme=dark] .tabbar .mid span.tb-pc{background:radial-gradient(120% 120% at 30% 20%,#7BF0B4 0%,var(--brand) 58%,#1E8C55 100%);color:#04210F}
-  .tabbar .mid:active span.tb-pc{transform:scale(.88)}
-  .tabbar .mid em{font-style:normal;font-size:9.5px;color:var(--ink-3);margin-top:1px}
 
   /* drawer */
   .drawer-scrim{display:block;position:fixed;inset:0;z-index:210;background:rgba(6,14,10,.42);
@@ -1155,9 +1106,9 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
   .twrap{-webkit-overflow-scrolling:touch}
   .pager{flex-direction:column;align-items:flex-start;gap:10px}
   .kv{font-size:12px}
-  .toasts{left:12px;right:12px;width:auto;bottom:calc(90px + env(safe-area-inset-bottom))}
+  .toasts{left:12px;right:12px;width:auto;bottom:calc(16px + env(safe-area-inset-bottom))}
   .pop{position:fixed!important;left:10px!important;right:10px!important;top:auto!important;
-    bottom:calc(env(safe-area-inset-bottom) + 78px)!important;width:auto!important;min-width:0!important;
+    bottom:calc(env(safe-area-inset-bottom) + 12px)!important;width:auto!important;min-width:0!important;
     max-height:66vh;overflow:auto;border-radius:20px;padding:7px}
   .pop .mi{height:46px;font-size:14px}
   .kbd{display:none}
@@ -1235,9 +1186,6 @@ table.dt{width:100%;border-collapse:collapse;font-size:12.5px}
 }
 
 @media(max-width:380px){
-  .tabbar button>span:not(.tb-pc){display:none}
-  .tabbar button,.tabbar .lens{height:46px}
-  .tabbar .mid span.tb-pc{width:40px;height:40px}
   .statstrip>.stat{flex-basis:74%}
   .roles{grid-template-columns:1fr}
 }

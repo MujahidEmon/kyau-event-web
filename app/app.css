@@ -2011,37 +2011,10 @@ body {
   background-color: rgba(255, 255, 255, 0.38);
 }
 
-/* ---- mobile chrome: one floating nav, one slim contextual bar ---- */
+/* ---- mobile chrome: one slim top bar; navigation is the drawer ---- */
 @media (max-width: 820px) {
-  html {
-    scroll-padding-bottom: calc(132px + env(safe-area-inset-bottom));
-  }
-
-  /* content clears the floating bar */
   .main {
-    padding-bottom: calc(132px + env(safe-area-inset-bottom));
-  }
-
-  /* content passing under the nav fades out instead of colliding with it */
-  .shell::after {
-    content: "";
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: calc(112px + env(safe-area-inset-bottom));
-    z-index: 150;
-    pointer-events: none;
-    background: linear-gradient(
-      to top,
-      var(--canvas) 24%,
-      color-mix(in srgb, var(--canvas) 68%, transparent) 60%,
-      transparent 100%
-    );
-  }
-
-  body.drawer .shell::after {
-    opacity: 0;
+    padding-bottom: calc(32px + env(safe-area-inset-bottom));
   }
 
   /* the drawer is pinned to the left edge here, so only its exposed edge is
@@ -2051,7 +2024,7 @@ body {
     border-radius: 0 30px 30px 0;
   }
 
-  /* top bar carries identity + notifications; navigation lives in the bottom bar */
+  /* menu button, identity and notifications */
   .topbar {
     display: flex;
     align-items: center;
@@ -2120,109 +2093,10 @@ body {
     box-shadow: 0 0 0 2px var(--canvas);
   }
 
-  /* floating bottom nav */
-  .tabbar {
-    bottom: calc(env(safe-area-inset-bottom) + 12px);
-    width: min(404px, calc(100vw - 24px));
-  }
-
-  .tabbar .tb-in {
-    padding: 5px;
-    background-color: rgba(255, 255, 255, 0.42);
-    background-image: var(--lg-tint);
-    -webkit-backdrop-filter: var(--lg-blur-strong);
-    backdrop-filter: var(--lg-blur-strong);
-    box-shadow: var(--lg-shadow);
-  }
-
-  .tabbar a {
-    position: relative;
-    z-index: 1;
-    flex: 1 1 0;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    height: 52px;
-    border-radius: var(--r-pill);
-    color: var(--ink-3);
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-  }
-
-  .tabbar a > svg,
-  .tabbar a > span:not(.tb-lens):not(.tb-pc) {
-    position: relative;
-    z-index: 1;
-  }
-
-  /* sliding glass lens behind the active tab */
-  .tabbar .tb-lens {
-    position: absolute;
-    inset: 3px 6px;
-    z-index: 0;
-    border-radius: var(--r-pill);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.58));
-    box-shadow:
-      inset 0 1px 0 #ffffff,
-      inset 0 0 0 1px rgba(255, 255, 255, 0.72);
-  }
-
-  .tabbar a.mid {
-    flex: 0 0 auto;
-    width: 60px;
-    gap: 1px;
-  }
-
-  /* the centre action must stay a circle: a shrinking flex item made it
-     a 44x35 ellipse */
-  .tabbar a.mid .tb-pc {
-    flex: none;
-    width: 38px;
-    height: 38px;
-    position: relative;
-    z-index: 1;
-  }
-
-  .tabbar a.mid em {
-    line-height: 1.1;
-  }
-
-  .tabbar a > span:not(.tb-pc):not(.tb-lens) {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 0 2px;
-  }
-
-  /* the prototype hides button labels below 380px; our tabs are links, so
-     keep every label visible and consistent */
-  .tabbar button > span:not(.tb-pc) {
-    display: block !important;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 0 2px;
-  }
-
-  .tabbar a.on {
-    color: var(--brand-ink);
-  }
-
-  .tabbar a:not(.mid):active {
-    transform: scale(0.94);
-  }
-
-  /* toasts must clear the nav */
   .toasts {
     left: 12px;
     right: 12px;
-    bottom: calc(env(safe-area-inset-bottom) + 92px);
+    bottom: calc(env(safe-area-inset-bottom) + 16px);
     width: auto;
     max-width: none;
   }
@@ -3479,21 +3353,6 @@ body {
 }
 
 @media (max-width: 360px) {
-  .tabbar a,
-  .tabbar button {
-    font-size: 9.5px;
-    letter-spacing: 0;
-  }
-
-  .tabbar a.mid {
-    width: 48px;
-  }
-
-  .tabbar a > span:not(.tb-pc):not(.tb-lens),
-  .tabbar button > span:not(.tb-pc) {
-    padding: 0;
-  }
-
   .dtp-trigger {
     font-size: 14.5px;
   }
